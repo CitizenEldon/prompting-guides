@@ -1,0 +1,50 @@
+# prompting-guides
+
+Keeps verbatim offline copies of AI labs' official prompting guides and installs them as an agent skill, so any model writing a prompt for another model can read the target lab's own words without researching from scratch.
+
+**What it covers (2026-11-30):** Anthropic, OpenAI, Google, xAI, Meta, Alibaba Qwen, Moonshot (Kimi), Z.ai (GLM), DeepSeek, MiniMax, Black Forest Labs (FLUX) and ElevenLabs. That's about 167 pages: general guides, model pages, reasoning-effort guidance, agent environments (Claude Code, Codex, Antigravity, Gemini CLI, Grok Build, Muse Code), chat apps, and image, video and audio prompting. Where a lab has no prompting guide, the index says so and lists its closest official pages.
+
+**Not included:**
+- Runway and Midjourney: their help centres block scripted downloads.
+- Mistral, Cohere, Microsoft, NVIDIA and AI21: their guides are outdated, repeat OpenAI's, or cover niche models.
+- Candidates to add later: Amazon Nova 2, Perplexity's Agent API guide, Recraft, Ideogram, Kling.
+
+## How it works
+
+- `manifest.toml` lists each lab's pages and its **signals**: small pages such as model lists, `llms.txt` indexes and release notes. Each lab can also have **discovery rules**, which automatically add new pages from its index, for example a new model's prompting page. Retired models' pages are ignored by pattern. The manifest also records each model's effort levels and default, and product aliases such as ChatGPT's "Latest" and the Gemini app's "Auto", which are read live from the labs' help pages.
+- The **pack** is the installed skill at `~/.agents/skills/prompting-guides`:
+  - `SKILL.md`: instructions, the lab list, the effort table and the aliases.
+  - `<lab>/INDEX.md`: that lab's page list.
+  - `<lab>/<page>.md`: the pages themselves, unedited.
+  - `index.json`: source URLs and fetch dates.
+
+  The pack is its own local Git repository, so every change a lab makes is a commit. It is never pushed.
+- The **watcher**, LaunchAgent `local.prompting-guides.watch`, runs hourly:
+  - It polls each lab's signals using conditional requests. A change re-downloads that whole lab.
+  - Once a day it re-downloads everything.
+  - Changes are committed in the pack, and a macOS notification lists them.
+  - Lines such as "Updated: 5 minutes ago" are ignored when deciding whether a page changed.
+
+Codex, Muse and Antigravity read `~/.agents/skills` directly. `install` links the pack into `~/.claude/skills`, `~/.grok/skills` and `~/.gemini/config/skills`.
+
+## Commands
+
+```bash
+uv sync
+.venv/bin/prompting-guides install      # fetch everything, link the skill, start the hourly watcher
+.venv/bin/prompting-guides fetch [--lab openai]
+.venv/bin/prompting-guides watch [--full]
+.venv/bin/prompting-guides status
+.venv/bin/prompting-guides uninstall    # stop the watcher, remove links; the pack stays
+uv run pytest -q
+```
+
+`PROMPTING_GUIDES_PACK` overrides the pack location. Logs are in `~/Library/Logs/prompting-guides/`, and watcher state is in `~/Library/Application Support/prompting-guides/state.json`.
+
+## Copyright
+
+The pages belong to the labs. This repository holds only the page list and the downloader. The copies live in the pack, which stays on the owner's machine. If this tool is shared, users download their own copies.
+
+## Used by
+
+`prompt_revision` (`~/Developer/prompt_revision`) reads the pack's files to rewrite dictated prompts. It doesn't import this code, so either can be installed without the other.

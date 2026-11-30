@@ -1,0 +1,21 @@
+[project]
+name = "prompting-guides"
+version = "0.1.0"
+description = "Verbatim offline copies of AI labs' official prompting guides, installed as an agent skill and kept current."
+requires-python = ">=3.13"
+dependencies = [
+    "beautifulsoup4>=4.15.0",
+    "markdownify>=1.2.3",
+]
+
+[project.scripts]
+prompting-guides = "prompting_guides.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"

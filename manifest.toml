@@ -1,0 +1,356 @@
+# Official prompting guidance, per lab. Downloaded verbatim into the pack; never edited.
+#
+# [[lab]] fields: id, name, notes (shown in the skill index), signals (small pages polled hourly;
+# any change re-downloads the whole lab), indexes (llms.txt-style lists used for discovery),
+# discover (URL regexes in the indexes that are added automatically), ignore (URL regexes never
+# added), model_from + model_prefix (model id from a discovered URL).
+# pages: kind = general | model | effort | agent-env | chat-app | image | video | audio
+#        models = model ids the page is specific to ([] = whole lab); surfaces = where it applies
+#        (chatgpt, chatgpt-work, codex, claude-code, antigravity, gemini-cli, gemini-app, grok-build,
+#        muse-code, api; [] = anywhere); select = CSS selector for HTML pages.
+# models: effort levels as the lab names them, the default, and the pages that say when to use each.
+# Sources: discovery notes of 2026-11-30 (every URL returned 200 that day).
+
+[alias.chatgpt-latest]
+description = "ChatGPT Chat \"Latest\""
+url = "https://help.openai.com/en/articles/20001354-gpt-6-and-other-models-in-chatgpt"
+pattern = '\**Latest\**\s+uses\s+\**(GPT-[0-9.]+)'
+map = { "GPT-6.2" = "gpt-6.2-sol", "GPT-6" = "gpt-6-sol" }
+value = "gpt-6.2-sol"
+
+[alias.openai-latest-model]
+description = "OpenAI API \"latest model\" (developers.openai.com)"
+url = "https://developers.openai.com/api/docs/guides/latest-model.md"
+pattern = 'latestModelInfo:\s*\n\s*model:\s*(\S+)'
+value = "gpt-6.2-astra"
+
+[alias.gemini-app-auto]
+description = "Gemini app \"Auto\""
+url = "https://support.google.com/gemini/answer/18648722?hl=en"
+pattern = 'Auto\**,\s+Gemini will select\s+\**(\w+)'
+map = { "Hydrogen" = "gemini-4-hydrogen", "Neon" = "gemini-4-neon", "Carbon" = "gemini-4-carbon" }
+value = "gemini-4-hydrogen"
+
+# --- Anthropic ---------------------------------------------------------------------------------
+[[lab]]
+id = "anthropic"
+name = "Anthropic (Claude)"
+signals = ["https://platform.claude.com/docs/en/models/overview.md"]
+indexes = ["https://platform.claude.com/llms.txt", "https://code.claude.com/docs/llms.txt"]
+discover = ['/prompt-engineering/prompting-claude-[a-z0-9-]+\.md$', '/docs/en/models/[a-z0-9-]+/migration-guide\.md$']
+ignore = ['prompting-claude-(opus-5|opus-4-\d|sonnet-5|sonnet-4-\d|haiku-4-\d|fable-5|fable-5-1)\.md$', '/models/(opus-5|opus-4-\d|sonnet-5|sonnet-4-\d|haiku-4-\d|fable-5|fable-5-1)/']
+model_from = ['prompting-claude-([a-z0-9-]+)\.md$', '/models/([a-z0-9-]+)/migration-guide']
+model_prefix = "claude-"
+pages = [
+  { slug = "claude-prompting-best-practices", title = "Prompting best practices", url = "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices.md" },
+  { slug = "prompt-engineering-overview", title = "Prompt engineering overview", url = "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/overview.md" },
+  { slug = "reduce-hallucinations", title = "Reduce hallucinations", url = "https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations.md" },
+  { slug = "effort", title = "Effort", url = "https://platform.claude.com/docs/en/build-with-claude/effort.md", kind = "effort" },
+  { slug = "effort-per-message", title = "Per-message effort (beta)", url = "https://platform.claude.com/docs/en/build-with-claude/effort-per-message.md", kind = "effort", models = ["claude-opus-5-5"] },
+  { slug = "thinking", title = "Thinking", url = "https://platform.claude.com/docs/en/build-with-claude/thinking.md", kind = "effort" },
+  { slug = "thinking-steering-and-cost", title = "Steering thinking and cost control", url = "https://platform.claude.com/docs/en/build-with-claude/thinking-steering-and-cost.md", kind = "effort" },
+  { slug = "choosing-a-model", title = "Choosing a model", url = "https://platform.claude.com/docs/en/about-claude/models/choosing-a-model.md", kind = "model" },
+  { slug = "prompting-claude-opus-5-5", title = "Prompting Claude Opus 5.5", url = "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-5.md", kind = "model", models = ["claude-opus-5-5"] },
+  { slug = "prompting-claude-sonnet-5-5", title = "Prompting Claude Sonnet 5.5", url = "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-5.md", kind = "model", models = ["claude-sonnet-5-5"] },
+  { slug = "prompting-claude-haiku-5-5", title = "Prompting Claude Haiku 5.5", url = "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-haiku-5-5.md", kind = "model", models = ["claude-haiku-5-5"] },
+  { slug = "prompting-claude-fable-5-2", title = "Prompting Claude Fable 5.2 and Mythos 5.2", url = "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-fable-5-2.md", kind = "model", models = ["claude-fable-5-2", "claude-mythos-5-2"] },
+  { slug = "migration-guide-opus-5-5", title = "Migrating to Opus 5.5", url = "https://platform.claude.com/docs/en/models/opus-5-5/migration-guide.md", kind = "model", models = ["claude-opus-5-5"] },
+  { slug = "migration-guide-haiku-5-5", title = "Migrating to Haiku 5.5", url = "https://platform.claude.com/docs/en/models/haiku-5-5/migration-guide.md", kind = "model", models = ["claude-haiku-5-5"] },
+  { slug = "migration-guide-fable-5-2", title = "Migrating to Fable 5.2 / Mythos 5.2", url = "https://platform.claude.com/docs/en/models/fable-5-2/migration-guide.md", kind = "model", models = ["claude-fable-5-2", "claude-mythos-5-2"] },
+  { slug = "define-tools", title = "Define tools", url = "https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools.md", kind = "agent-env", surfaces = ["api"] },
+  { slug = "skill-authoring-best-practices", title = "Skill authoring best practices", url = "https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices.md", kind = "agent-env" },
+  { slug = "agent-sdk-modifying-system-prompts", title = "Modifying system prompts (Agent SDK)", url = "https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts.md", kind = "agent-env", surfaces = ["api"] },
+  { slug = "claude-code-best-practices", title = "Best practices for Claude Code", url = "https://code.claude.com/docs/en/best-practices.md", kind = "agent-env", surfaces = ["claude-code"] },
+  { slug = "claude-code-memory", title = "CLAUDE.md and memory", url = "https://code.claude.com/docs/en/memory.md", kind = "agent-env", surfaces = ["claude-code"] },
+  { slug = "claude-code-prompt-library", title = "Prompt library (Claude Code)", url = "https://code.claude.com/docs/en/prompt-library.md", kind = "agent-env", surfaces = ["claude-code"] },
+  { slug = "claude-code-model-config", title = "Model configuration (Claude Code)", url = "https://code.claude.com/docs/en/model-config.md", kind = "effort", surfaces = ["claude-code"] },
+]
+models = [
+  { id = "claude-fable-5-2", name = "Claude Fable 5.2 / Mythos 5.2", aliases = ["claude-mythos-5-2", "fable", "mythos"], efforts = ["low", "medium", "high", "xhigh", "max"], default_effort = "high", notes = "Start at high; xhigh for the hardest long-running coding and agentic work.", effort_pages = ["effort", "prompting-claude-fable-5-2"] },
+  { id = "claude-opus-5-5", name = "Claude Opus 5.5", aliases = ["opus"], efforts = ["low", "medium", "high", "xhigh", "max"], default_effort = "medium", notes = "Thinking can't be turned off.", effort_pages = ["effort", "prompting-claude-opus-5-5"] },
+  { id = "claude-sonnet-5-5", name = "Claude Sonnet 5.5", aliases = ["sonnet"], efforts = ["low", "medium", "high", "xhigh", "max"], default_effort = "high", notes = "high by default; medium for well-specified agentic or latency-sensitive work.", effort_pages = ["effort", "prompting-claude-sonnet-5-5"] },
+  { id = "claude-haiku-5-5", name = "Claude Haiku 5.5", aliases = ["haiku"], efforts = ["low", "medium", "high", "xhigh", "max"], default_effort = "medium", effort_pages = ["effort", "prompting-claude-haiku-5-5"] },
+]
+
+# --- OpenAI ------------------------------------------------------------------------------------
+[[lab]]
+id = "openai"
+name = "OpenAI (GPT, ChatGPT, Codex)"
+signals = ["https://developers.openai.com/api/docs/guides/latest-model.md", "https://developers.openai.com/api/docs/models.md", "https://help.openai.com/en/articles/20001354-gpt-6-and-other-models-in-chatgpt"]
+indexes = ["https://developers.openai.com/api/docs/llms.txt", "https://learn.chatgpt.com/llms.txt"]
+discover = ['/guides/latest-model/gpt-[^/]+\.md$', '/guides/prompt-guidance-gpt-[^/]+\.md$', '/guides/prompting-gpt-[^/]+\.md$']
+ignore = ['gpt-[1-4]', 'gpt-5[.p]?[0-5]\b', 'gpt-5\.md']
+model_from = ['latest-model/(gpt-[0-9.]+(?:-[a-z]+)?)\.md$', 'prompting-(gpt-[0-9-]+-[a-z]+)\.md$']
+pages = [
+  { slug = "prompt-engineering", title = "Prompt engineering", url = "https://developers.openai.com/api/docs/guides/prompt-engineering.md" },
+  { slug = "prompting", title = "Prompting", url = "https://developers.openai.com/api/docs/guides/prompting.md" },
+  { slug = "reasoning", title = "Reasoning models", url = "https://developers.openai.com/api/docs/guides/reasoning.md", kind = "effort" },
+  { slug = "reasoning-best-practices", title = "Reasoning best practices", url = "https://developers.openai.com/api/docs/guides/reasoning-best-practices.md", kind = "effort" },
+  { slug = "using-gpt-6-2", title = "Using GPT-6.2", url = "https://developers.openai.com/api/docs/guides/latest-model/gpt-6.2-astra.md", kind = "model", models = ["gpt-6.2-astra", "gpt-6.2-sol"] },
+  { slug = "using-gpt-6", title = "Using GPT-6", url = "https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra.md", kind = "model", models = ["gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra"] },
+  { slug = "prompt-guidance-gpt-5p6", title = "Prompting guidance for GPT-5.6 Sol", url = "https://developers.openai.com/api/docs/guides/prompt-guidance-gpt-5p6.md", kind = "model", models = ["gpt-5.6-sol"] },
+  { slug = "function-calling", title = "Function calling", url = "https://developers.openai.com/api/docs/guides/function-calling.md", kind = "agent-env", surfaces = ["api"] },
+  { slug = "rethinking-skills-and-prompts-gpt-6-astra", title = "Rethinking skills and prompts for GPT-6 Astra", url = "https://developers.openai.com/blog/rethinking-skills-and-prompts-for-gpt-6-astra.md", kind = "agent-env", models = ["gpt-6-astra", "gpt-6.2-astra"] },
+  { slug = "chatgpt-prompting", title = "Prompting (Chat, ChatGPT Work and Codex)", url = "https://learn.chatgpt.com/docs/prompting.md", kind = "chat-app", surfaces = ["chatgpt", "chatgpt-work", "codex"] },
+  { slug = "chatgpt-prompt-guide-cookbook", title = "ChatGPT prompting guide (cookbook)", url = "https://developers.openai.com/cookbook/examples/chatgpt/chatgpt_prompt_guide/chatgpt_prompt_guide.md", kind = "chat-app", surfaces = ["chatgpt", "chatgpt-work"] },
+  { slug = "chatgpt-models-help", title = "GPT-6 and other models in ChatGPT (help center)", url = "https://help.openai.com/en/articles/20001354-gpt-6-and-other-models-in-chatgpt", kind = "effort", surfaces = ["chatgpt"], select = "article" },
+  { slug = "whats-new-gpt-6-2", title = "GPT-6.2 (what's new)", url = "https://learn.chatgpt.com/docs/whats-new/gpt-62-astra-sol.md", kind = "model", models = ["gpt-6.2-astra", "gpt-6.2-sol"], surfaces = ["chatgpt", "chatgpt-work", "codex"] },
+  { slug = "chatgpt-models", title = "Models (ChatGPT Work and Codex)", url = "https://learn.chatgpt.com/docs/models.md", kind = "effort", surfaces = ["chatgpt-work", "codex"] },
+  { slug = "chatgpt-model-selection", title = "Model selection", url = "https://learn.chatgpt.com/docs/model-selection.md", kind = "effort", surfaces = ["chatgpt-work", "codex"] },
+  { slug = "prompting-gpt-6-2-astra", title = "Prompting GPT-6.2 in Codex", url = "https://learn.chatgpt.com/guides/prompting-gpt-6-2-astra.md", kind = "agent-env", models = ["gpt-6.2-astra", "gpt-6.2-sol"], surfaces = ["codex"] },
+  { slug = "codex-best-practices", title = "Codex best practices", url = "https://learn.chatgpt.com/guides/best-practices.md", kind = "agent-env", surfaces = ["codex"] },
+  { slug = "codex-agents-md", title = "Custom instructions with AGENTS.md", url = "https://learn.chatgpt.com/docs/agent-configuration/agents-md.md", kind = "agent-env", surfaces = ["codex"] },
+  { slug = "working-with-agents", title = "Working with agents", url = "https://learn.chatgpt.com/docs/working-with-agents.md", kind = "agent-env", surfaces = ["chatgpt-work", "codex"] },
+  { slug = "image-prompting", title = "Image prompting (GPT Image)", url = "https://developers.openai.com/api/docs/guides/image-prompting.md", kind = "image" },
+  { slug = "chatgpt-image-generation", title = "Image generation in ChatGPT", url = "https://learn.chatgpt.com/docs/image-generation.md", kind = "image", surfaces = ["chatgpt", "chatgpt-work"] },
+]
+models = [
+  { id = "gpt-6.2-astra", name = "GPT-6.2 Astra", aliases = ["astra"], efforts = ["low", "medium", "high", "xhigh", "max"], default_effort = "medium", notes = "API: start at medium; use low instead of none/minimal. ChatGPT Work and Codex name their levels differently (see chatgpt-models).", effort_pages = ["using-gpt-6-2", "chatgpt-models"] },
+  { id = "gpt-6.2-sol", name = "GPT-6.2 Sol", aliases = ["sol", "chatgpt latest"], efforts = ["low", "medium", "high", "xhigh", "max"], default_effort = "medium", notes = "API: start at medium. ChatGPT Chat: Instant, Medium, High, Extra High; Work defaults to Light on consumer plans.", effort_pages = ["using-gpt-6-2", "chatgpt-models", "chatgpt-models-help"] },
+  { id = "gpt-6-sol", name = "GPT-6 Sol", efforts = ["Instant", "Medium", "High", "Extra High"], notes = "Levels as named in ChatGPT Chat (older picker).", effort_pages = ["using-gpt-6", "chatgpt-models-help"] },
+  { id = "gpt-5.6-sol", name = "GPT-5.6 Sol", effort_pages = ["prompt-guidance-gpt-5p6"] },
+]
+
+# --- Google ------------------------------------------------------------------------------------
+[[lab]]
+id = "google"
+name = "Google (Gemini, Antigravity)"
+signals = ["https://aistudio.google.com/docs/latest-model.md", "https://aistudio.google.com/docs/models.md", "https://support.google.com/gemini/answer/18648722?hl=en"]
+indexes = ["https://aistudio.google.com/llms.txt", "https://antigravity.google/llms.txt"]
+discover = ['/docs/whats-new-gemini-[0-9][^/?]*\.md$']
+ignore = ['whats-new-gemini-([0-2]\.|3\.[0-7])']
+model_from = ['whats-new-(gemini-[0-9][0-9a-z.-]*)\.md$']
+pages = [
+  { slug = "prompting-strategies", title = "Prompt design strategies", url = "https://aistudio.google.com/docs/prompting-strategies.md" },
+  { slug = "latest-model", title = "Latest Gemini models", url = "https://aistudio.google.com/docs/latest-model.md", kind = "model" },
+  { slug = "choosing-a-model", title = "Choosing a model", url = "https://aistudio.google.com/docs/choosing-a-model.md", kind = "model" },
+  { slug = "thinking", title = "Thinking", url = "https://aistudio.google.com/docs/thinking.md", kind = "effort" },
+  { slug = "long-context", title = "Long context", url = "https://aistudio.google.com/docs/long-context.md" },
+  { slug = "workspace-prompting-tips", title = "Tips to write prompts for Gemini (Google Workspace)", url = "https://support.google.com/a/users/answer/14200040", select = "article", kind = "chat-app", surfaces = ["gemini-app"] },
+  { slug = "gemini-app-models", title = "About Gemini models (Gemini Apps help)", url = "https://support.google.com/gemini/answer/18648722?hl=en", select = "article", kind = "effort", surfaces = ["gemini-app"] },
+  { slug = "whats-new-gemini-4-carbon", title = "What's new in Gemini 4 Carbon", url = "https://aistudio.google.com/docs/whats-new-gemini-4-carbon.md", kind = "model", models = ["gemini-4-carbon"] },
+  { slug = "whats-new-gemini-4-neon", title = "What's new in Gemini 4 Neon", url = "https://aistudio.google.com/docs/whats-new-gemini-4-neon.md", kind = "model", models = ["gemini-4-neon"] },
+  { slug = "whats-new-gemini-4-argon", title = "What's new in Gemini 4 Argon", url = "https://aistudio.google.com/docs/whats-new-gemini-4-argon.md", kind = "model", models = ["gemini-4-argon"] },
+  { slug = "whats-new-gemini-4-hydrogen", title = "What's new in Gemini 4 Hydrogen", url = "https://aistudio.google.com/docs/whats-new-gemini-4-hydrogen.md", kind = "model", models = ["gemini-4-hydrogen"] },
+  { slug = "whats-new-gemini-3.8", title = "What's new in Gemini 3.8 Flash", url = "https://aistudio.google.com/docs/whats-new-gemini-3.8.md", kind = "model", models = ["gemini-3.8-flash"] },
+  { slug = "function-calling", title = "Function calling", url = "https://aistudio.google.com/docs/function-calling.md", kind = "agent-env", surfaces = ["api"] },
+  { slug = "agents", title = "Agents overview", url = "https://aistudio.google.com/docs/agents.md", kind = "agent-env", surfaces = ["api"] },
+  { slug = "antigravity-prompting", title = "Antigravity: Prompting and instructions", url = "https://antigravity.google/docs/learn/prompting.md", kind = "agent-env", surfaces = ["antigravity"] },
+  { slug = "antigravity-cli-prompting", title = "Antigravity CLI: Prompting and interaction", url = "https://antigravity.google/docs/cli/prompting.md", kind = "agent-env", surfaces = ["antigravity"] },
+  { slug = "antigravity-cli-best-practices", title = "Antigravity CLI best practices", url = "https://antigravity.google/docs/cli/best-practices.md", kind = "agent-env", surfaces = ["antigravity"] },
+  { slug = "antigravity-rules", title = "Antigravity: Rules", url = "https://antigravity.google/docs/rules.md", kind = "agent-env", surfaces = ["antigravity"] },
+  { slug = "antigravity-models", title = "Antigravity: Choose a model", url = "https://antigravity.google/docs/models.md", kind = "effort", surfaces = ["antigravity"] },
+  { slug = "gemini-cli-gemini-md", title = "Gemini CLI: GEMINI.md project context", url = "https://geminicli.com/docs/cli/gemini-md.md", kind = "agent-env", surfaces = ["gemini-cli"] },
+  { slug = "gemini-cli-model", title = "Gemini CLI: Model selection", url = "https://geminicli.com/docs/cli/model.md", kind = "effort", surfaces = ["gemini-cli"] },
+  { slug = "image-generation", title = "Nano Banana image generation (prompting guide)", url = "https://aistudio.google.com/docs/image-generation.md", kind = "image" },
+  { slug = "veo", title = "Veo (prompt guide)", url = "https://aistudio.google.com/docs/veo.md", kind = "video" },
+  { slug = "omni", title = "Gemini Omni Flash (video; prompt guide)", url = "https://aistudio.google.com/docs/omni.md", kind = "video" },
+  { slug = "genie-prompting", title = "Genie 4 prompt and controls guide", url = "https://aistudio.google.com/docs/genie-prompting.md", kind = "video" },
+  { slug = "lyria-prompt-guide", title = "Lyria prompt guide (music)", url = "https://aistudio.google.com/docs/lyria-prompt-guide.md", kind = "audio" },
+]
+models = [
+  { id = "gemini-4-carbon", name = "Gemini 4 Carbon", aliases = ["carbon"], efforts = ["low", "medium", "high"], default_effort = "medium", effort_pages = ["thinking", "whats-new-gemini-4-carbon"] },
+  { id = "gemini-4-neon", name = "Gemini 4 Neon", aliases = ["neon"], efforts = ["low", "medium", "high", "xhigh"], default_effort = "high", effort_pages = ["thinking", "whats-new-gemini-4-neon"] },
+  { id = "gemini-4-argon", name = "Gemini 4 Argon", aliases = ["argon"], efforts = ["low", "medium", "high"], default_effort = "medium", effort_pages = ["thinking", "whats-new-gemini-4-argon"] },
+  { id = "gemini-4-hydrogen", name = "Gemini 4 Hydrogen", aliases = ["hydrogen", "gemini app auto"], efforts = ["low", "medium", "high", "xhigh"], default_effort = "high", notes = "Gemini app: Auto uses Hydrogen or a lighter model; manual picks offer Low, Medium, High.", effort_pages = ["thinking", "whats-new-gemini-4-hydrogen", "gemini-app-models"] },
+  { id = "gemini-3.8-flash", name = "Gemini 3.8 Flash", efforts = ["low", "medium", "high"], default_effort = "medium", effort_pages = ["thinking", "whats-new-gemini-3.8"] },
+]
+
+# --- xAI ---------------------------------------------------------------------------------------
+[[lab]]
+id = "xai"
+name = "xAI (Grok)"
+notes = "No standalone text-prompting guide; the best-practices page is mostly request configuration. Prompt-writing guidance is in Agent SDK Instructions and the image and voice guides."
+signals = ["https://docs.grok.com/developers/release-notes.md", "https://docs.grok.com/developers/models.md"]
+indexes = ["https://docs.grok.com/llms.txt"]
+discover = ['/developers/grok-[0-9-]+\.md$']
+ignore = ['grok-([0-3]|4-[0-5])\b']
+model_from = ['/developers/(grok-[0-9-]+)\.md$']
+pages = [
+  { slug = "best-practices", title = "Best practices guide", url = "https://docs.grok.com/developers/model-capabilities/text/best-practices.md" },
+  { slug = "reasoning", title = "Reasoning", url = "https://docs.grok.com/developers/model-capabilities/text/reasoning.md", kind = "effort" },
+  { slug = "troubleshooting-reasoning", title = "Troubleshooting reasoning", url = "https://docs.grok.com/developers/advanced-api-usage/troubleshooting-reasoning.md", kind = "effort" },
+  { slug = "reasoning-effort-evals", title = "Reasoning effort evals (cookbook)", url = "https://docs.grok.com/cookbook/examples/reasoning-effort-evals.md", kind = "effort" },
+  { slug = "grok-4-7", title = "Grok 4.7", url = "https://docs.grok.com/developers/grok-4-7.md", kind = "model", models = ["grok-4.7"] },
+  { slug = "agent-sdk-instructions", title = "Agent SDK: Instructions", url = "https://docs.grok.com/build/agents-window/agent-sdk/reference/instructions.md", kind = "agent-env", surfaces = ["api"] },
+  { slug = "function-calling", title = "Function calling", url = "https://docs.grok.com/developers/tools/function-calling.md", kind = "agent-env", surfaces = ["api"] },
+  { slug = "prompt-injection-defenses", title = "Prompt injection defenses (cookbook)", url = "https://docs.grok.com/cookbook/examples/prompt-injection-defenses.md", kind = "agent-env" },
+  { slug = "grok-build-prompting", title = "Grok Build: Prompting agents", url = "https://docs.grok.com/build/agents-window/agent/prompting.md", kind = "agent-env", surfaces = ["grok-build"] },
+  { slug = "grok-build-agents-md", title = "Grok Build: AGENTS.md", url = "https://docs.grok.com/build/features/project-rules.md", kind = "agent-env", surfaces = ["grok-build"] },
+  { slug = "grok-build-grok-4-7", title = "Grok Build: Grok 4.7", url = "https://docs.grok.com/build/agents-window/models/grok-4-7.md", kind = "model", models = ["grok-4.7"], surfaces = ["grok-build"] },
+  { slug = "image-prompting-guide", title = "Image prompting guide (Grok Imagine)", url = "https://docs.grok.com/developers/model-capabilities/images/prompting-guide.md", kind = "image" },
+  { slug = "video-generation", title = "Video generation (Grok Imagine)", url = "https://docs.grok.com/developers/model-capabilities/video/generation.md", kind = "video" },
+  { slug = "voice-prompting-guide", title = "Voice: speech-to-speech prompting guide", url = "https://docs.grok.com/developers/model-capabilities/audio/speech-to-speech/prompting-guide.md", kind = "audio" },
+  { slug = "text-to-speech", title = "Text to speech", url = "https://docs.grok.com/developers/model-capabilities/audio/text-to-speech.md", kind = "audio" },
+]
+models = [
+  { id = "grok-4.7", name = "Grok 4.7", aliases = ["grok"], efforts = ["low", "medium", "high", "xhigh"], default_effort = "high", effort_pages = ["reasoning", "grok-4-7"], notes = "Reasoning can't be turned off." },
+]
+
+# --- Meta --------------------------------------------------------------------------------------
+[[lab]]
+id = "meta"
+name = "Meta (Muse)"
+notes = "No general prompting guide for the hosted Muse models. Closest official material: the model pages, Reasoning, Choose a model, and the prompting guides for the open-weight Muse Spark Open and Muse Glimmer."
+signals = ["https://dev.meta.ai/docs/models.md"]
+indexes = ["https://dev.meta.ai/llms.txt"]
+discover = ['/docs/muse-[a-z-]+\.md$', '/docs/muse-[a-z-]+/prompting\.md$']
+model_from = ['/docs/(muse-[a-z-]+?)(?:/prompting)?\.md$']
+pages = [
+  { slug = "reasoning", title = "Reasoning", url = "https://dev.meta.ai/docs/reasoning.md", kind = "effort" },
+  { slug = "choose-a-model", title = "Choose a model", url = "https://dev.meta.ai/docs/choose-a-model.md", kind = "model" },
+  { slug = "models", title = "Models", url = "https://dev.meta.ai/docs/models.md", kind = "model" },
+  { slug = "muse-wonder", title = "Muse Wonder", url = "https://dev.meta.ai/docs/muse-wonder.md", kind = "model", models = ["muse-wonder"] },
+  { slug = "muse-spark", title = "Muse Spark", url = "https://dev.meta.ai/docs/muse-spark.md", kind = "model", models = ["muse-spark"] },
+  { slug = "muse-ember", title = "Muse Ember", url = "https://dev.meta.ai/docs/muse-ember.md", kind = "model", models = ["muse-ember"] },
+  { slug = "muse-spark-open-prompting", title = "Prompting guide (Muse Spark Open)", url = "https://dev.meta.ai/docs/muse-spark-open/prompting.md", kind = "model", models = ["muse-spark-open"] },
+  { slug = "muse-spark-open-settings", title = "Recommended settings (Muse Spark Open)", url = "https://dev.meta.ai/docs/muse-spark-open/settings.md", kind = "effort", models = ["muse-spark-open"] },
+  { slug = "muse-glimmer-prompting", title = "Prompting guide (Muse Glimmer)", url = "https://dev.meta.ai/docs/muse-glimmer/prompting.md", kind = "model", models = ["muse-glimmer"] },
+  { slug = "tool-calling", title = "Tool calling", url = "https://dev.meta.ai/docs/tool-calling.md", kind = "agent-env", surfaces = ["api"] },
+  { slug = "interleaved-reasoning-tool-use", title = "Cookbook: Interleaved reasoning and tool use", url = "https://dev.meta.ai/docs/cookbook/interleaved-reasoning-tool-use.md", kind = "agent-env" },
+  { slug = "muse-code-configuration", title = "Muse Code: Configuration and context", url = "https://dev.meta.ai/docs/muse-code/configuration.md", kind = "agent-env", surfaces = ["muse-code"] },
+  { slug = "muse-code-agents", title = "Muse Code: Custom agents", url = "https://dev.meta.ai/docs/muse-code/agents.md", kind = "agent-env", surfaces = ["muse-code"] },
+  { slug = "image-generation", title = "Image generation with Muse Image", url = "https://dev.meta.ai/docs/image-generation.md", kind = "image" },
+  { slug = "anchored-image-series", title = "Cookbook: Keep an image series consistent", url = "https://dev.meta.ai/docs/cookbook/anchored-image-series.md", kind = "image" },
+]
+models = [
+  { id = "muse-wonder", name = "Muse Wonder 1.0 (Wonder Full in Muse Code only)", aliases = ["muse-wonder-1.0", "muse-wonder-full-1.0"], efforts = ["minimal", "low", "medium", "high", "xhigh", "max"], default_effort = "max", effort_pages = ["reasoning", "muse-wonder"] },
+  { id = "muse-spark", name = "Muse Spark 1.3", aliases = ["muse-spark-1.3"], efforts = ["minimal", "low", "medium", "high", "xhigh", "max"], default_effort = "high", effort_pages = ["reasoning", "muse-spark"], notes = "max unavailable on muse-spark-1.3-contributor." },
+]
+
+# --- Alibaba Qwen ------------------------------------------------------------------------------
+[[lab]]
+id = "qwen"
+name = "Alibaba Qwen (Model Studio, QwenCloud)"
+notes = "The model pages give effort levels and defaults but little advice on when to use each."
+signals = ["https://www.alibabacloud.com/help/en/model-studio/newly-released-models.md"]
+pages = [
+  { slug = "prompt-engineering-guide", title = "Prompt engineering guide", url = "https://www.alibabacloud.com/help/en/model-studio/prompt-engineering-guide.md" },
+  { slug = "accuracy-tuning-text-generation", title = "Accuracy tuning: text generation", url = "https://docs.qwencloud.com/developer-guides/accuracy-tuning/text-generation.md" },
+  { slug = "qwen4-max", title = "Qwen4-Max", url = "https://www.alibabacloud.com/help/en/model-studio/qwen4-max.md", kind = "model", models = ["qwen4-max"] },
+  { slug = "latest-model", title = "Latest model (QwenCloud)", url = "https://docs.qwencloud.com/developer-guides/getting-started/latest-model.md", kind = "model" },
+  { slug = "deep-thinking", title = "Deep thinking", url = "https://www.alibabacloud.com/help/en/model-studio/deep-thinking.md", kind = "effort" },
+  { slug = "thinking", title = "Thinking (QwenCloud)", url = "https://docs.qwencloud.com/developer-guides/text-generation/thinking.md", kind = "effort" },
+  { slug = "text-to-image-prompt", title = "Text-to-image prompt engineering", url = "https://www.alibabacloud.com/help/en/model-studio/text-to-image-prompt.md", kind = "image" },
+  { slug = "accuracy-tuning-image-generation", title = "Accuracy tuning: image generation", url = "https://docs.qwencloud.com/developer-guides/accuracy-tuning/image-generation.md", kind = "image" },
+  { slug = "image-editing", title = "Image editing (QwenCloud)", url = "https://docs.qwencloud.com/developer-guides/image-generation/image-editing.md", kind = "image" },
+  { slug = "text-to-video-prompt", title = "Video prompt engineering", url = "https://www.alibabacloud.com/help/en/model-studio/text-to-video-prompt.md", kind = "video" },
+  { slug = "wan3-video-generation-prompt-guide", title = "Wan 3.0 video generation prompt guide", url = "https://www.alibabacloud.com/help/en/model-studio/wan3-video-generation-prompt-guide.md", kind = "video" },
+  { slug = "accuracy-tuning-video-generation", title = "Accuracy tuning: video generation", url = "https://docs.qwencloud.com/developer-guides/accuracy-tuning/video-generation.md", kind = "video" },
+  { slug = "voice-design", title = "Voice design", url = "https://docs.qwencloud.com/developer-guides/speech/voice-design.md", kind = "audio" },
+]
+models = [
+  { id = "qwen4-max", name = "Qwen4 Max", efforts = ["low", "high", "xhigh"], default_effort = "high", effort_pages = ["qwen4-max", "deep-thinking"], notes = "Thinking on by default; enable_thinking=false turns it off on Chat Completions." },
+]
+
+# --- Moonshot (Kimi) ---------------------------------------------------------------------------
+[[lab]]
+id = "moonshot"
+name = "Moonshot AI (Kimi)"
+signals = ["https://platform.kimi.ai/docs/platform-changelog.md", "https://platform.kimi.ai/docs/models.md"]
+indexes = ["https://platform.kimi.ai/docs/llms.txt"]
+discover = ['/guide/kimi-[a-z0-9-]+-quickstart\.md$']
+ignore = ['kimi-k[0-2]']
+model_from = ['/guide/(kimi-[a-z0-9-]+)-quickstart\.md$']
+pages = [
+  { slug = "prompt-best-practice", title = "Best practices for prompts", url = "https://platform.kimi.ai/docs/guide/prompt-best-practice.md" },
+  { slug = "kimi-k3-1-pro-quickstart", title = "Kimi K3.1 Pro quickstart", url = "https://platform.kimi.ai/docs/guide/kimi-k3-1-pro-quickstart.md", kind = "model", models = ["kimi-k3.1-pro"] },
+  { slug = "use-reasoning-effort", title = "Reasoning effort", url = "https://platform.kimi.ai/docs/guide/use-reasoning-effort.md", kind = "effort" },
+  { slug = "use-thinking-models", title = "Thinking models", url = "https://platform.kimi.ai/docs/guide/use-thinking-models.md", kind = "effort" },
+  { slug = "kimi-k3-tool-calling-best-practice", title = "Kimi K3 tool calling best practices", url = "https://platform.kimi.ai/docs/guide/kimi-k3-tool-calling-best-practice.md", kind = "agent-env" },
+  { slug = "tool-call-repeat", title = "How to fix repeated tool calls", url = "https://platform.kimi.ai/docs/guide/tool-call-repeat.md", kind = "agent-env" },
+  { slug = "use-kimi-k3-to-setup-agent", title = "Build an agent with Kimi K3", url = "https://platform.kimi.ai/docs/guide/use-kimi-k3-to-setup-agent.md", kind = "agent-env" },
+]
+models = [
+  { id = "kimi-k3.1-pro", name = "Kimi K3.1 Pro", efforts = ["low", "high", "max"], default_effort = "max", effort_pages = ["use-reasoning-effort", "kimi-k3-1-pro-quickstart"], notes = "Always reasons." },
+]
+
+# --- Z.ai (GLM) --------------------------------------------------------------------------------
+[[lab]]
+id = "zai"
+name = "Z.ai / Zhipu (GLM)"
+notes = "The only official general prompting guide is in Chinese (docs.bigmodel.cn); it is included verbatim. The English site has model, thinking and coding-agent pages."
+signals = ["https://docs.z.ai/release-notes/new-released.md"]
+indexes = ["https://docs.z.ai/llms.txt"]
+discover = ['/guides/llm/glm-[0-9.]+\.md$']
+ignore = ['glm-([0-4]\.|5\.[0-2]\b)']
+model_from = ['/guides/llm/(glm-[0-9.]+)\.md$']
+pages = [
+  { slug = "prompt-engineering-general-zh", title = "GLM 提示工程指南 (GLM prompt-engineering guide, Chinese)", url = "https://docs.bigmodel.cn/cn/best-practice/prompt-engineering-general.md" },
+  { slug = "glm-5.3", title = "GLM-5.3", url = "https://docs.z.ai/guides/llm/glm-5.3.md", kind = "model", models = ["glm-5.3"] },
+  { slug = "glm-5.4", title = "GLM-5.4", url = "https://docs.z.ai/guides/llm/glm-5.4.md", kind = "model", models = ["glm-5.4"] },
+  { slug = "migrate-to-glm-new", title = "Migrate to GLM-5.3", url = "https://docs.z.ai/guides/overview/migrate-to-glm-new.md", kind = "model", models = ["glm-5.3"] },
+  { slug = "thinking", title = "Deep thinking", url = "https://docs.z.ai/guides/capabilities/thinking.md", kind = "effort" },
+  { slug = "thinking-mode", title = "Thinking mode", url = "https://docs.z.ai/guides/capabilities/thinking-mode.md", kind = "effort" },
+  { slug = "devpack-best-practice", title = "Best practice for coding agents", url = "https://docs.z.ai/devpack/resources/best-practice.md", kind = "agent-env" },
+  { slug = "function-calling", title = "Function calling", url = "https://docs.z.ai/guides/capabilities/function-calling.md", kind = "agent-env", surfaces = ["api"] },
+  { slug = "glm-image", title = "GLM-Image", url = "https://docs.z.ai/guides/image/glm-image.md", kind = "image" },
+  { slug = "cogvideox-3", title = "CogVideoX-3", url = "https://docs.z.ai/guides/video/cogvideox-3.md", kind = "video" },
+]
+models = [
+  { id = "glm-5.3", name = "GLM-5.3", efforts = ["low", "high", "max"], default_effort = "max", effort_pages = ["glm-5.3", "thinking"], notes = "Thinking can't be disabled; max recommended for coding." },
+  { id = "glm-5.4", name = "GLM-5.4", effort_pages = ["glm-5.4", "thinking"] },
+]
+
+# --- DeepSeek ----------------------------------------------------------------------------------
+[[lab]]
+id = "deepseek"
+name = "DeepSeek"
+notes = "No official prompting guide (the old prompt library returns 404). Closest official material: thinking mode, the latest_reminder guide, tool calls."
+signals = ["https://api-docs.deepseek.com/updates.md", "https://api-docs.deepseek.com/sitemap.xml"]
+pages = [
+  { slug = "thinking-mode", title = "Thinking mode", url = "https://api-docs.deepseek.com/guides/thinking_mode.md", kind = "effort" },
+  { slug = "latest-reminder", title = "User metadata marker (latest_reminder)", url = "https://api-docs.deepseek.com/guides/latest_reminder.md" },
+  { slug = "tool-calls", title = "Tool calls", url = "https://api-docs.deepseek.com/guides/tool_calls.md", kind = "agent-env", surfaces = ["api"] },
+  { slug = "pricing", title = "Models and pricing", url = "https://api-docs.deepseek.com/quick_start/pricing.md", kind = "model" },
+]
+models = [
+  { id = "deepseek-flash", name = "DeepSeek V4.1 Flash", efforts = ["low", "high", "max"], default_effort = "high", effort_pages = ["thinking-mode"], notes = "No advice on when to use each level beyond the default." },
+]
+
+# --- MiniMax -----------------------------------------------------------------------------------
+[[lab]]
+id = "minimax"
+name = "MiniMax"
+notes = "No general prompting guide. Closest official material: the text-generation guide and tool-use best practices; the media models have prompt-oriented guides."
+signals = ["https://platform.minimax.io/docs/release-notes/models.md"]
+indexes = ["https://platform.minimax.io/docs/llms.txt"]
+pages = [
+  { slug = "text-generation", title = "Model invocation / text generation", url = "https://platform.minimax.io/docs/guides/text-generation.md", kind = "effort" },
+  { slug = "text-m3-function-call", title = "Tool use and interleaved thinking", url = "https://platform.minimax.io/docs/guides/text-m3-function-call.md", kind = "agent-env" },
+  { slug = "video-generation", title = "Video generation (H3)", url = "https://platform.minimax.io/docs/guides/video-generation.md", kind = "video" },
+  { slug = "video-prompt", title = "H3 feature highlights (example prompts)", url = "https://platform.minimax.io/docs/guides/video-prompt.md", kind = "video" },
+  { slug = "image-generation", title = "Image generation guide", url = "https://platform.minimax.io/docs/guides/image-generation.md", kind = "image" },
+  { slug = "music-generation", title = "Music generation", url = "https://platform.minimax.io/docs/guides/music-generation.md", kind = "audio" },
+  { slug = "voice-design", title = "Voice design API", url = "https://platform.minimax.io/docs/api-reference/voice-design-design.md", kind = "audio" },
+]
+models = [
+  { id = "MiniMax-M3.1-Flash", name = "MiniMax M3.1 Flash", efforts = ["low", "medium", "high", "xhigh", "max"], default_effort = "max", effort_pages = ["text-generation"], notes = "Only advice: higher levels think more thoroughly." },
+]
+
+# --- Black Forest Labs (FLUX) ------------------------------------------------------------------
+[[lab]]
+id = "bfl"
+name = "Black Forest Labs (FLUX image and video)"
+signals = ["https://docs.bfl.ml/release-notes.md"]
+indexes = ["https://docs.bfl.ai/llms.txt"]
+discover = ['/guides/prompting_[a-z_]+\.md$']
+discover_kind = "image"
+pages = [
+  { slug = "prompting_summary", title = "FLUX prompting guide", url = "https://docs.bfl.ml/guides/prompting_summary.md", kind = "image" },
+  { slug = "prompting_unified_basics", title = "Prompting basics", url = "https://docs.bfl.ml/guides/prompting_unified_basics.md", kind = "image" },
+  { slug = "prompting_video_overview", title = "Video generation with FLUX", url = "https://docs.bfl.ml/guides/prompting_video_overview.md", kind = "video" },
+  { slug = "prompting_video_audio", title = "Audio and speech (FLUX video)", url = "https://docs.bfl.ml/guides/prompting_video_audio.md", kind = "audio" },
+]
+
+# --- ElevenLabs --------------------------------------------------------------------------------
+[[lab]]
+id = "elevenlabs"
+name = "ElevenLabs (speech, music, voice agents)"
+signals = ["https://elevenlabs.io/docs/overview/models.md"]
+pages = [
+  { slug = "tts-best-practices", title = "Text to speech best practices", url = "https://elevenlabs.io/docs/overview/capabilities/text-to-speech/best-practices.md", kind = "audio" },
+  { slug = "eleven-v4", title = "Eleven v4", url = "https://elevenlabs.io/docs/overview/capabilities/text-to-speech/eleven-v4.md", kind = "audio" },
+  { slug = "music-best-practices", title = "Music best practices", url = "https://elevenlabs.io/docs/overview/capabilities/music/best-practices.md", kind = "audio" },
+  { slug = "agents-prompting-guide", title = "ElevenAgents prompting guide", url = "https://elevenlabs.io/docs/eleven-agents/best-practices/prompting-guide.md", kind = "agent-env" },
+]
