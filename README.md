@@ -2,6 +2,8 @@
 
 Keeps verbatim offline copies of AI labs' official prompting guides and installs them as an agent skill, so any model writing a prompt for another model can read the target lab's own words without researching from scratch.
 
+Adding a lab or page means one line in `manifest.toml`; pull requests are welcome.
+
 **What it covers (2026-11-30):** Anthropic, OpenAI, Google, xAI, Meta, Alibaba Qwen, Moonshot (Kimi), Z.ai (GLM), DeepSeek, MiniMax, Black Forest Labs (FLUX) and ElevenLabs. That's about 167 pages: general guides, model pages, reasoning-effort guidance, agent environments (Claude Code, Codex, Antigravity, Gemini CLI, Grok Build, Muse Code), chat apps, and image, video and audio prompting. Where a lab has no prompting guide, the index says so and lists its closest official pages.
 
 **Not included:**
@@ -27,9 +29,13 @@ Keeps verbatim offline copies of AI labs' official prompting guides and installs
 
 Codex, Muse and Antigravity read `~/.agents/skills` directly. `install` links the pack into `~/.claude/skills`, `~/.grok/skills` and `~/.gemini/config/skills`.
 
-## Commands
+## Install (macOS)
+
+Requires [uv](https://docs.astral.sh/uv/) and Git. The watcher is a macOS LaunchAgent; `fetch` and the pack itself work anywhere.
 
 ```bash
+git clone https://github.com/CitizenEldon/prompting-guides.git
+cd prompting-guides
 uv sync
 .venv/bin/prompting-guides install      # fetch everything, link the skill, start the hourly watcher
 .venv/bin/prompting-guides fetch [--lab openai]
@@ -41,10 +47,10 @@ uv run pytest -q
 
 `PROMPTING_GUIDES_PACK` overrides the pack location. Logs are in `~/Library/Logs/prompting-guides/`, and watcher state is in `~/Library/Application Support/prompting-guides/state.json`.
 
-## Copyright
+## Licence and copyright
 
-The pages belong to the labs. This repository holds only the page list and the downloader. The copies live in the pack, which stays on the owner's machine. If this tool is shared, users download their own copies.
+The code is under the MIT licence. The guides belong to their labs: this repository holds only the page list and the downloader, never the pages. Each user's own install downloads the pages into a pack that stays on their machine.
 
 ## Used by
 
-`prompt_revision` (`~/Developer/prompt_revision`) reads the pack's files to rewrite dictated prompts. It doesn't import this code, so either can be installed without the other.
+[prompt_revision](https://github.com/CitizenEldon/prompt_revision) reads the pack's files to rewrite dictated prompts. It doesn't import this code, so either can be installed without the other.
