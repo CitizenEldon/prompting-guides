@@ -9,17 +9,21 @@ import subprocess
 import tomllib
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 log = logging.getLogger("prompting_guides")
 
+# DATA holds manifest.toml and skill/; it is the repository unless an embedding app ships them elsewhere.
 REPO = Path(__file__).resolve().parents[2]
-MANIFEST = REPO / "manifest.toml"
-SKILL_HEAD = REPO / "skill" / "SKILL.head.md"
+DATA = Path(os.environ.get("PROMPTING_GUIDES_DATA", REPO))
+MANIFEST = DATA / "manifest.toml"
+SKILL_HEAD = DATA / "skill" / "SKILL.head.md"
 PACK = Path(os.environ.get("PROMPTING_GUIDES_PACK", Path.home() / ".agents" / "skills" / "prompting-guides"))
-STATE = Path.home() / "Library" / "Application Support" / "prompting-guides" / "state.json"
+STATE = Path(os.environ.get("PROMPTING_GUIDES_STATE",
+                            Path.home() / "Library" / "Application Support" / "prompting-guides" / "state.json"))
 LOGS = Path.home() / "Library" / "Logs" / "prompting-guides"
 USER_AGENT = "prompting-guides/0.1 (+personal offline docs mirror)"
 FULL_REFRESH_EVERY = timedelta(hours=24)
@@ -225,25 +229,30 @@ def read_index(pack: Path = PACK) -> dict:
         return {"pages": []}
 
 
-def refresh(labs: list[str] | None = None, pack: Path = PACK, manifest: Manifest | None = None) -> list[dict]:
+def refresh(labs: list[str] | None = None, pack: Path = PACK, manifest: Manifest | None = None,
+            progress=None, workers: int = 4) -> list[dict]:
     """Discover and fetch pages for the given labs (default all) into the pack; rebuild its index.
 
-    Returns one report row per page: new / changed / unchanged / removed / failed.
+    Labs are fetched in parallel (`workers`). `progress(lab, done, total, failed)` is called as each
+    lab starts and after each page. Returns one report row per page: new / changed / unchanged /
+    removed / failed.
     """
     manifest = manifest or load_manifest()
     wanted = {lab.id for lab in manifest.labs} if not labs else set(labs)
     old_index = {(p["lab"], p["slug"]): p for p in read_index(pack).get("pages", [])}
     entries = {k: v for k, v in old_index.items() if k[0] not in wanted}  # untouched labs keep their rows
-    report = []
-    for lab in manifest.labs:
-        if lab.id not in wanted:
-            continue
+
+    def one_lab(lab: Lab) -> tuple[dict, list[dict]]:
+        found, report = {}, []
         pages = [p for p in manifest.pages if p.lab == lab.id]
         try:
             pages += discover(lab, manifest.pages)
         except Exception as exc:  # noqa: BLE001 - discovery is best effort
             log.warning("discovery failed for %s: %s", lab.id, exc)
-        for page in pages:
+        failed = 0
+        if progress:
+            progress(lab.id, 0, len(pages), 0)
+        for n, page in enumerate(pages, 1):
             key = (page.lab, page.slug)
             prev = old_index.get(key)
             path = pack / page.file
@@ -252,28 +261,37 @@ def refresh(labs: list[str] | None = None, pack: Path = PACK, manifest: Manifest
             except Gone as exc:
                 report.append({"lab": page.lab, "slug": page.slug, "status": "removed", "error": str(exc)})
                 path.unlink(missing_ok=True)
-                continue
             except Exception as exc:  # noqa: BLE001 - keep the last good copy
+                failed += 1
                 report.append({"lab": page.lab, "slug": page.slug, "status": "failed", "error": str(exc)})
                 if prev and path.exists():
-                    entries[key] = prev | {"stale": True}
-                continue
-            sha = content_hash(text)
-            status = "new" if not prev else ("changed" if prev.get("sha256") != sha else "unchanged")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            if status != "unchanged" or not path.exists():
-                path.write_text(text)
-            fetched = datetime.now(UTC).isoformat(timespec="seconds")
-            entries[key] = asdict(page) | {
-                "file": page.file, "sha256": sha, "chars": len(text), "content_type": ctype,
-                "fetched_at": fetched if status != "unchanged" else prev.get("fetched_at", fetched),
-            }
-            report.append({"lab": page.lab, "slug": page.slug, "status": status, "chars": len(text)})
+                    found[key] = prev | {"stale": True}
+            else:
+                sha = content_hash(text)
+                status = "new" if not prev else ("changed" if prev.get("sha256") != sha else "unchanged")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if status != "unchanged" or not path.exists():
+                    path.write_text(text)
+                fetched = datetime.now(UTC).isoformat(timespec="seconds")
+                found[key] = asdict(page) | {
+                    "file": page.file, "sha256": sha, "chars": len(text), "content_type": ctype,
+                    "fetched_at": fetched if status != "unchanged" else prev.get("fetched_at", fetched),
+                }
+                report.append({"lab": page.lab, "slug": page.slug, "status": status, "chars": len(text)})
+            if progress:
+                progress(lab.id, n, len(pages), failed)
         # Pages that left the manifest and the index are dropped (Git history keeps them).
         current = {(p.lab, p.slug) for p in pages}
         for key in [k for k in old_index if k[0] == lab.id and k not in current]:
             (pack / old_index[key]["file"]).unlink(missing_ok=True)
             report.append({"lab": key[0], "slug": key[1], "status": "removed", "error": "no longer listed"})
+        return found, report
+
+    report = []
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        for found, rows in pool.map(one_lab, [lab for lab in manifest.labs if lab.id in wanted]):
+            entries.update(found)
+            report += rows
     for alias in write_index(pack, manifest, list(entries.values())):
         report.append({"lab": "alias", "slug": alias, "status": "alias"})
     return report
@@ -384,6 +402,11 @@ def git(pack: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(pack), *args], capture_output=True, text=True)
 
 
+def summarize(report: list[dict]) -> str:
+    counts = {s: [r["slug"] for r in report if r["status"] == s] for s in ("new", "changed", "removed", "alias")}
+    return "; ".join(f"{k} {len(v)}: {', '.join(v[:6])}{'…' if len(v) > 6 else ''}" for k, v in counts.items() if v)
+
+
 def commit(pack: Path, report: list[dict]) -> str:
     """Commit pack changes; return a one-line summary ('' when nothing changed)."""
     if not (pack / ".git").exists():
@@ -391,9 +414,7 @@ def commit(pack: Path, report: list[dict]) -> str:
     git(pack, "add", "-A")
     if git(pack, "diff", "--cached", "--quiet").returncode == 0:
         return ""
-    counts = {s: [r["slug"] for r in report if r["status"] == s] for s in ("new", "changed", "removed", "alias")}
-    summary = "; ".join(f"{k} {len(v)}: {', '.join(v[:6])}{'…' if len(v) > 6 else ''}" for k, v in counts.items() if v)
-    summary = summary or "index updated"
+    summary = summarize(report) or "index updated"
     git(pack, "-c", "user.name=prompting-guides", "-c", "user.email=prompting-guides@localhost",
         "commit", "-q", "-m", f"Update guides: {summary}")
     return summary
@@ -433,23 +454,26 @@ def check_signals(manifest: Manifest, state: dict) -> list[str]:
     return changed
 
 
-def watch(pack: Path = PACK, force_full: bool = False) -> dict:
-    """One watcher pass: poll signals; refresh labs that changed, or everything once a day."""
-    manifest = load_manifest()
+def watch(pack: Path = PACK, force_full: bool = False, manifest: Manifest | None = None,
+          use_git: bool = True, notify_changes: bool = True, progress=None) -> dict:
+    """One watcher pass: poll signals; refresh labs that changed, or everything once a day.
+
+    An embedding app passes its own manifest and turns off Git and notifications."""
+    manifest = manifest or load_manifest()
     state = load_state()
-    first_run = not state["signals"]
+    first_run = not state["signals"] or not (pack / "index.json").exists()
     changed = check_signals(manifest, state)
     last_full = datetime.fromisoformat(state["last_full"]) if state.get("last_full") else None
     full = force_full or first_run or not last_full or datetime.now(UTC) - last_full > FULL_REFRESH_EVERY
     labs = None if full else changed
     report, summary = [], ""
     if full or changed:
-        report = refresh(labs, pack, manifest)
-        summary = commit(pack, report)
+        report = refresh(labs, pack, manifest, progress=progress)
+        summary = commit(pack, report) if use_git else summarize(report)
         if full:
             state["last_full"] = datetime.now(UTC).isoformat(timespec="seconds")
     save_state(state)
-    if summary:
+    if summary and notify_changes:
         notify("Prompting guides updated", summary)
     failed = [r for r in report if r["status"] == "failed"]
     return {"full": full, "signal_changes": changed, "summary": summary, "failed": failed}
