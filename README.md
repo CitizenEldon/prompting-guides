@@ -53,4 +53,4 @@ The code is under the MIT licence. The guides belong to their labs: this reposit
 
 ## Used by
 
-[prompt_revision](https://github.com/CitizenEldon/prompt_revision) reads the pack's files to rewrite dictated prompts. It doesn't import this code, so either can be installed without the other.
+[Bitfluent](https://github.com/CitizenEldon/bitfluent), a Mac app that rewrites prompts for the model they go to, embeds this package to install and update its own copy of the pack, or uses the shared one at `~/.agents/skills/prompting-guides` when it exists.
