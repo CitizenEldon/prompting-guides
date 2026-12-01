@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import subprocess
+import sys
 import tomllib
 import urllib.error
 import urllib.request
@@ -18,7 +19,8 @@ log = logging.getLogger("prompting_guides")
 
 # DATA holds manifest.toml and skill/; it is the repository unless an embedding app ships them elsewhere.
 REPO = Path(__file__).resolve().parents[2]
-DATA = Path(os.environ.get("PROMPTING_GUIDES_DATA", REPO))
+DATA = Path(os.environ.get("PROMPTING_GUIDES_DATA") or (
+    REPO if (REPO / "manifest.toml").exists() else Path(sys.prefix) / "share" / "prompting-guides"))
 MANIFEST = DATA / "manifest.toml"
 SKILL_HEAD = DATA / "skill" / "SKILL.head.md"
 PACK = Path(os.environ.get("PROMPTING_GUIDES_PACK", Path.home() / ".agents" / "skills" / "prompting-guides"))
