@@ -1,9 +1,11 @@
 # Official prompting guidance, per lab. Downloaded verbatim into the pack; never edited.
 #
 # [[lab]] fields: id, name, notes (shown in the skill index), signals (small pages polled hourly;
-# any change re-downloads the whole lab), indexes (llms.txt-style lists used for discovery),
+# a change re-checks every page of the lab), indexes (llms.txt-style lists used for discovery and
+# polled hourly; a change adds new pages only; an index may list section indexes),
 # discover (URL regexes in the indexes that are added automatically), ignore (URL regexes never
-# added), model_from + model_prefix (model id from a discovered URL).
+# added or followed), discover_kind (kind of a discovered page), model_from + model_prefix (model
+# id from a discovered URL).
 # pages: kind = general | model | effort | agent-env | chat-app | image | video | audio
 #        models = model ids the page is specific to ([] = whole lab); surfaces = where it applies
 #        (chatgpt, chatgpt-work, codex, claude-code, antigravity, gemini-cli, gemini-app, grok-build,
@@ -46,7 +48,7 @@ pages = [
   { slug = "prompt-engineering-overview", title = "Prompt engineering overview", url = "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/overview.md" },
   { slug = "reduce-hallucinations", title = "Reduce hallucinations", url = "https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations.md" },
   { slug = "effort", title = "Effort", url = "https://platform.claude.com/docs/en/build-with-claude/effort.md", kind = "effort" },
-  { slug = "effort-per-message", title = "Per-message effort (beta)", url = "https://platform.claude.com/docs/en/build-with-claude/effort-per-message.md", kind = "effort", models = ["claude-opus-5-5"] },
+  { slug = "effort-per-message", title = "Per-message effort (beta)", url = "https://platform.claude.com/docs/en/build-with-claude/effort-per-message.md", kind = "effort", models = ["claude-fable-5-2", "claude-mythos-5-2", "claude-fable-5-1", "claude-mythos-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-haiku-5-5"] },
   { slug = "thinking", title = "Thinking", url = "https://platform.claude.com/docs/en/build-with-claude/thinking.md", kind = "effort" },
   { slug = "thinking-steering-and-cost", title = "Steering thinking and cost control", url = "https://platform.claude.com/docs/en/build-with-claude/thinking-steering-and-cost.md", kind = "effort" },
   { slug = "choosing-a-model", title = "Choosing a model", url = "https://platform.claude.com/docs/en/about-claude/models/choosing-a-model.md", kind = "model" },
@@ -79,7 +81,7 @@ name = "OpenAI (GPT, ChatGPT, Codex)"
 signals = ["https://developers.openai.com/api/docs/guides/latest-model.md", "https://developers.openai.com/api/docs/models.md", "https://help.openai.com/en/articles/20001354-gpt-6-and-other-models-in-chatgpt"]
 indexes = ["https://developers.openai.com/api/docs/llms.txt", "https://learn.chatgpt.com/llms.txt"]
 discover = ['/guides/latest-model/gpt-[^/]+\.md$', '/guides/prompt-guidance-gpt-[^/]+\.md$', '/guides/prompting-gpt-[^/]+\.md$']
-ignore = ['gpt-[1-4]', 'gpt-5[.p]?[0-5]\b', 'gpt-5\.md']
+ignore = ['gpt-[1-4]', 'gpt-5[.p]?[0-5]\b', 'gpt-5\.md', 'learn\.chatgpt\.com/use-cases/llms\.txt$']
 model_from = ['latest-model/(gpt-[0-9.]+(?:-[a-z]+)?)\.md$', 'prompting-(gpt-[0-9-]+-[a-z]+)\.md$']
 pages = [
   { slug = "prompt-engineering", title = "Prompt engineering", url = "https://developers.openai.com/api/docs/guides/prompt-engineering.md" },
@@ -101,6 +103,8 @@ pages = [
   { slug = "codex-best-practices", title = "Codex best practices", url = "https://learn.chatgpt.com/guides/best-practices.md", kind = "agent-env", surfaces = ["codex"] },
   { slug = "codex-agents-md", title = "Custom instructions with AGENTS.md", url = "https://learn.chatgpt.com/docs/agent-configuration/agents-md.md", kind = "agent-env", surfaces = ["codex"] },
   { slug = "working-with-agents", title = "Working with agents", url = "https://learn.chatgpt.com/docs/working-with-agents.md", kind = "agent-env", surfaces = ["chatgpt-work", "codex"] },
+  { slug = "subagents", title = "Subagents", url = "https://learn.chatgpt.com/docs/agent-configuration/subagents.md", kind = "agent-env", surfaces = ["chatgpt-work", "codex"] },
+  { slug = "long-running-work", title = "Long-running work", url = "https://learn.chatgpt.com/docs/long-running-work.md", kind = "agent-env", surfaces = ["chatgpt-work", "codex"] },
   { slug = "image-prompting", title = "Image prompting (GPT Image)", url = "https://developers.openai.com/api/docs/guides/image-prompting.md", kind = "image" },
   { slug = "chatgpt-image-generation", title = "Image generation in ChatGPT", url = "https://learn.chatgpt.com/docs/image-generation.md", kind = "image", surfaces = ["chatgpt", "chatgpt-work"] },
 ]
@@ -224,6 +228,9 @@ id = "qwen"
 name = "Alibaba Qwen (Model Studio, QwenCloud)"
 notes = "The model pages give effort levels and defaults but little advice on when to use each."
 signals = ["https://www.alibabacloud.com/help/en/model-studio/newly-released-models.md"]
+indexes = ["https://docs.qwencloud.com/llms.txt"]
+discover = ['docs\.qwencloud\.com/developer-guides/accuracy-tuning/[a-z-]+-generation\.md$']
+discover_kind = "general"
 pages = [
   { slug = "prompt-engineering-guide", title = "Prompt engineering guide", url = "https://www.alibabacloud.com/help/en/model-studio/prompt-engineering-guide.md" },
   { slug = "accuracy-tuning-text-generation", title = "Accuracy tuning: text generation", url = "https://docs.qwencloud.com/developer-guides/accuracy-tuning/text-generation.md" },
@@ -271,8 +278,8 @@ id = "zai"
 name = "Z.ai / Zhipu (GLM)"
 notes = "The only official general prompting guide is in Chinese (docs.bigmodel.cn); it is included verbatim. The English site has model, thinking and coding-agent pages."
 signals = ["https://docs.z.ai/release-notes/new-released.md"]
-indexes = ["https://docs.z.ai/llms.txt"]
-discover = ['/guides/llm/glm-[0-9.]+\.md$']
+indexes = ["https://docs.z.ai/llms.txt", "https://docs.bigmodel.cn/llms.txt"]
+discover = ['/guides/llm/glm-[0-9.]+\.md$', 'docs\.bigmodel\.cn/cn/best-practice/prompt-engineering[a-z-]*\.md$']
 ignore = ['glm-([0-4]\.|5\.[0-2]\b)']
 model_from = ['/guides/llm/(glm-[0-9.]+)\.md$']
 pages = [
@@ -315,6 +322,8 @@ name = "MiniMax"
 notes = "No general prompting guide. Closest official material: the text-generation guide and tool-use best practices; the media models have prompt-oriented guides."
 signals = ["https://platform.minimax.io/docs/release-notes/models.md"]
 indexes = ["https://platform.minimax.io/docs/llms.txt"]
+discover = ['/docs/guides/[a-z0-9-]*prompt[a-z0-9-]*\.md$']
+discover_kind = "general"
 pages = [
   { slug = "text-generation", title = "Model invocation / text generation", url = "https://platform.minimax.io/docs/guides/text-generation.md", kind = "effort" },
   { slug = "text-m3-function-call", title = "Tool use and interleaved thinking", url = "https://platform.minimax.io/docs/guides/text-m3-function-call.md", kind = "agent-env" },
@@ -341,6 +350,10 @@ pages = [
   { slug = "prompting_unified_basics", title = "Prompting basics", url = "https://docs.bfl.ml/guides/prompting_unified_basics.md", kind = "image" },
   { slug = "prompting_video_overview", title = "Video generation with FLUX", url = "https://docs.bfl.ml/guides/prompting_video_overview.md", kind = "video" },
   { slug = "prompting_video_audio", title = "Audio and speech (FLUX video)", url = "https://docs.bfl.ml/guides/prompting_video_audio.md", kind = "audio" },
+  { slug = "prompting-video-text-to-video", title = "Text-to-Video", url = "https://docs.bfl.ml/guides/prompting_video_text_to_video.md", kind = "video" },
+  { slug = "prompting-video-image-to-video", title = "Image-to-Video", url = "https://docs.bfl.ml/guides/prompting_video_image_to_video.md", kind = "video" },
+  { slug = "prompting-video-editing", title = "Video Editing", url = "https://docs.bfl.ml/guides/prompting_video_editing.md", kind = "video" },
+  { slug = "prompting-video-camera-terms", title = "Examples & Cheatsheet (video camera terms)", url = "https://docs.bfl.ml/guides/prompting_video_camera_terms.md", kind = "video" },
 ]
 
 # --- ElevenLabs --------------------------------------------------------------------------------
@@ -348,6 +361,10 @@ pages = [
 id = "elevenlabs"
 name = "ElevenLabs (speech, music, voice agents)"
 signals = ["https://elevenlabs.io/docs/overview/models.md"]
+indexes = ["https://elevenlabs.io/docs/llms.txt"]
+discover = ['/capabilities/[a-z-]+/best-practices\.md$', '/best-practices/prompting-guide\.md$']
+ignore = ['/api-reference/', '/help-center/', '/changelog/', '/reception-ai/']
+discover_kind = "audio"
 pages = [
   { slug = "tts-best-practices", title = "Text to speech best practices", url = "https://elevenlabs.io/docs/overview/capabilities/text-to-speech/best-practices.md", kind = "audio" },
   { slug = "eleven-v4", title = "Eleven v4", url = "https://elevenlabs.io/docs/overview/capabilities/text-to-speech/eleven-v4.md", kind = "audio" },

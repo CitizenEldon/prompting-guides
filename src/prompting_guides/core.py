@@ -8,12 +8,13 @@ import re
 import subprocess
 import sys
 import tomllib
-import urllib.error
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit
+
+from .net import USER_AGENT, Fetcher, validators  # noqa: F401 - USER_AGENT is used by embedding apps
 
 log = logging.getLogger("prompting_guides")
 
@@ -27,8 +28,13 @@ PACK = Path(os.environ.get("PROMPTING_GUIDES_PACK", Path.home() / ".agents" / "s
 STATE = Path(os.environ.get("PROMPTING_GUIDES_STATE",
                             Path.home() / "Library" / "Application Support" / "prompting-guides" / "state.json"))
 LOGS = Path.home() / "Library" / "Logs" / "prompting-guides"
-USER_AGENT = "prompting-guides/0.1 (+personal offline docs mirror)"
 FULL_REFRESH_EVERY = timedelta(hours=24)
+STALE_NOTICE_AFTER = timedelta(hours=24)
+INDEX_DEPTH = 3  # an index may list section indexes (ElevenLabs nests them)
+
+
+def now_iso() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 @dataclass
@@ -87,30 +93,20 @@ def load_manifest(path: Path = MANIFEST) -> Manifest:
     """Each [[lab]] holds its own `pages` and `models` arrays (one inline table per line)."""
     data = tomllib.loads(path.read_text())
     labs, pages, models = [], [], []
+
+    def known(cls, raw: dict) -> dict:  # a newer manifest may carry keys this version doesn't read
+        return {k: v for k, v in raw.items() if k in cls.__dataclass_fields__}
+
     for raw in data.get("lab", []):
         raw = dict(raw)
         lab_pages, lab_models = raw.pop("pages", []), raw.pop("models", [])
-        labs.append(Lab(**raw))
-        pages += [Page(lab=raw["id"], **p) for p in lab_pages]
-        models += [Model(lab=raw["id"], **m) for m in lab_models]
+        labs.append(Lab(**known(Lab, raw)))
+        pages += [Page(**known(Page, p | {"lab": raw["id"]})) for p in lab_pages]
+        models += [Model(**known(Model, m | {"lab": raw["id"]})) for m in lab_models]
     return Manifest(labs=labs, pages=pages, models=models, aliases=data.get("alias", {}))
 
 
-# --- HTTP -------------------------------------------------------------------------------------
-
-def get(url: str, *, etag: str = "", modified: str = "", timeout: float = 30) -> tuple[int, bytes, dict]:
-    headers = {"User-Agent": USER_AGENT, "Accept": "text/markdown, text/plain;q=0.9, text/html;q=0.8, */*;q=0.5"}
-    if etag:
-        headers["If-None-Match"] = etag
-    if modified:
-        headers["If-Modified-Since"] = modified
-    req = urllib.request.Request(url, headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status, resp.read(), dict(resp.headers)
-    except urllib.error.HTTPError as exc:
-        return exc.code, exc.read() or b"", dict(exc.headers or {})
-
+# --- pages ------------------------------------------------------------------------------------
 
 def html_to_md(html: str, select: str = "") -> str:
     """Convert a page's main content to Markdown without rewording it."""
@@ -136,35 +132,40 @@ class Gone(Exception):
     """The page no longer exists (404/410)."""
 
 
-def fetch_page(page: Page) -> tuple[str, str]:
-    """Return (markdown, content type) for one page, verbatim."""
-    status, raw, headers = get(page.url)
-    if status in (404, 410):
-        raise Gone(f"{page.url}: HTTP {status}")
-    if status != 200:
-        raise RuntimeError(f"{page.url}: HTTP {status}")
-    ctype = headers.get("Content-Type", "")
-    text = raw.decode("utf-8", errors="replace")
-    if "html" in ctype or page.select:
+def fetch_page(page: Page, fetcher: Fetcher, saved: dict | None = None):
+    """Return (markdown, content type, response) for one page, verbatim; None when the saved copy,
+    whose validators are in `saved`, is current (HTTP 304)."""
+    resp = fetcher.page(page.url, saved)
+    if resp.status == 304:
+        return None
+    if resp.status in (404, 410):
+        raise Gone(f"{page.url}: HTTP {resp.status}")
+    if resp.status != 200:
+        raise RuntimeError(f"{page.url}: HTTP {resp.status}")
+    text = resp.text
+    if "html" in resp.content_type or page.select:
         text = html_to_md(text, page.select)
     if len(text.strip()) < 300:
         raise RuntimeError(f"{page.url}: only {len(text)} chars; JavaScript-only page or wrong URL")
-    return text, ctype
+    return text, resp.content_type, resp
 
 
 # --- discovery --------------------------------------------------------------------------------
 
-# Lines that change on every fetch without the guidance changing (relative timestamps). They stay
-# in the saved file; they are only left out when deciding whether a page changed.
-VOLATILE = re.compile(r"^\s*(Updated|Last updated):?\s.*\bago\b.*$", re.I | re.M)
+# Text that changes between fetches without the guidance changing: relative timestamps, and image
+# addresses (help.openai.com serves a different image variant on each request). It stays in the
+# saved file; it is only left out when deciding whether a page changed.
+VOLATILE = re.compile(r"^\s*(Updated|Last updated):?\s.*\b(ago|yesterday|today|just now|last (week|month|year))\b.*$",
+                      re.I | re.M)
+IMAGE_URL = re.compile(r"(!\[[^\]]*\]\()[^)\s]+(\))")
 GENERIC_SLUGS = {"migration-guide", "prompting", "overview", "index", "best-practices", "readme"}
 
 
 def content_hash(text: str) -> str:
-    return hashlib.sha256(VOLATILE.sub("", text).encode()).hexdigest()
+    return hashlib.sha256(VOLATILE.sub("", IMAGE_URL.sub(r"\1\2", text)).encode()).hexdigest()
 
 
-LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
+LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 
 
 def slug_from_url(url: str) -> str:
@@ -176,17 +177,46 @@ def slug_from_url(url: str) -> str:
     return re.sub(r"[^a-z0-9.-]+", "-", last.lower()).strip("-")
 
 
-def discover(lab: Lab, known: list[Page]) -> list[Page]:
-    """Pages listed in the lab's index that match its discovery patterns and aren't in the manifest."""
-    if not (lab.indexes and lab.discover):
-        return []
-    links = []
-    for index in lab.indexes:
-        status, raw, _ = get(index)
-        if status != 200:
-            log.warning("index %s: HTTP %s", index, status)
+def index_links(lab: Lab, fetcher: Fetcher) -> tuple[list[tuple[str, str]], bool]:
+    """(title, absolute URL) for every link in the lab's indexes and the section indexes they list.
+
+    The flag is False when any index could not be read: its pages are then unknown, not delisted."""
+    links, complete, seen = [], True, set()
+    queue = [(url, 1) for url in lab.indexes]
+    while queue:
+        index, depth = queue.pop(0)
+        if index in seen:
             continue
-        links += LINK.findall(raw.decode("utf-8", errors="replace"))
+        seen.add(index)
+        try:
+            resp = fetcher.resource(index)
+        except Exception as exc:  # noqa: BLE001 - a network error leaves the listing unknown
+            log.warning("index %s: %s", index, exc)
+            complete = False
+            continue
+        found = LINK.findall(resp.text) if resp.status == 200 else []
+        if not found:  # an error, or a body without a single entry, says nothing about the pages
+            log.warning("index %s: HTTP %s, %s entries", index, resp.status, len(found))
+            complete = False
+            continue
+        for title, href in found:
+            url = urljoin(index, href)
+            if not url.startswith(("http://", "https://")):
+                continue
+            nested = urlsplit(url).path.endswith("/llms.txt") and urlsplit(url).netloc == urlsplit(index).netloc
+            if nested and depth < INDEX_DEPTH and not any(re.search(rx, url) for rx in lab.ignore):
+                queue.append((url, depth + 1))
+            links.append((title.strip(), url))
+    return links, complete
+
+
+def discover(lab: Lab, known: list[Page], fetcher: Fetcher) -> tuple[list[Page], bool]:
+    """Pages listed in the lab's indexes that match its discovery patterns and aren't in the manifest.
+
+    Also returns whether every index was read."""
+    if not (lab.indexes and lab.discover):
+        return [], True
+    links, complete = index_links(lab, fetcher)
     known_urls = {p.url for p in known}
     known_slugs = {p.slug for p in known if p.lab == lab.id}
     found: dict[str, Page] = {}
@@ -203,23 +233,47 @@ def discover(lab: Lab, known: list[Page]) -> list[Page]:
             if m := re.search(rx, url):
                 models = [lab.model_prefix + m.group(1)]
                 break
-        found[slug] = Page(lab=lab.id, slug=slug, title=title.strip(), url=url, kind=lab.discover_kind,
-                           models=models, discovered=True)
-    return list(found.values())
+        found[slug] = Page(lab=lab.id, slug=slug, title=title, url=url, kind=lab.discover_kind, models=models,
+                           discovered=True)
+    return list(found.values()), complete
 
 
 # --- state ------------------------------------------------------------------------------------
 
 def load_state() -> dict:
+    """Watcher state: HTTP validators, the last full refresh, and what has been notified."""
     try:
-        return json.loads(STATE.read_text())
+        state = json.loads(STATE.read_text())
     except (FileNotFoundError, json.JSONDecodeError):
-        return {"signals": {}, "last_full": ""}
+        state = {}
+    state.setdefault("http", {})
+    state.setdefault("last_full", "")
+    state.setdefault("notified", {})
+    return state
 
 
 def save_state(state: dict) -> None:
     STATE.parent.mkdir(parents=True, exist_ok=True)
-    STATE.write_text(json.dumps(state, indent=2) + "\n")
+    write_if_changed(STATE, json.dumps(state, indent=2) + "\n")
+
+
+def fetcher_for(state: dict) -> Fetcher:
+    """The run's fetcher; bodies of indexes and signals are cached beside the state file."""
+    return Fetcher(state["http"], STATE.parent / f"{STATE.stem}-cache")
+
+
+def write_if_changed(path: Path, text: str) -> bool:
+    """Write atomically (temporary file, then rename), and only when the content differs."""
+    try:
+        if path.read_text() == text:
+            return False
+    except (FileNotFoundError, UnicodeDecodeError):
+        pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+    return True
 
 
 # --- pack -------------------------------------------------------------------------------------
@@ -231,26 +285,51 @@ def read_index(pack: Path = PACK) -> dict:
         return {"pages": []}
 
 
-def refresh(labs: list[str] | None = None, pack: Path = PACK, manifest: Manifest | None = None,
-            progress=None, workers: int = 4) -> list[dict]:
+def refresh(labs: list[str] | dict[str, str] | None = None, pack: Path = PACK, manifest: Manifest | None = None,
+            progress=None, workers: int = 4, fetcher: Fetcher | None = None) -> list[dict]:
     """Discover and fetch pages for the given labs (default all) into the pack; rebuild its index.
+
+    `labs` is a list of lab ids, or {lab id: mode}: "all" checks every page (a conditional request
+    where the server supports one), "new" runs discovery and fetches only pages without a good copy
+    (new ones, and ones whose last fetch failed).
 
     Labs are fetched in parallel (`workers`). `progress(lab, done, total, failed)` is called as each
     lab starts and after each page. Returns one report row per page: new / changed / unchanged /
     removed / failed.
     """
     manifest = manifest or load_manifest()
-    wanted = {lab.id for lab in manifest.labs} if not labs else set(labs)
-    old_index = {(p["lab"], p["slug"]): p for p in read_index(pack).get("pages", [])}
-    entries = {k: v for k, v in old_index.items() if k[0] not in wanted}  # untouched labs keep their rows
+    fetcher = fetcher or Fetcher()
+    if labs is None:
+        labs = [lab.id for lab in manifest.labs]
+    modes = labs if isinstance(labs, dict) else dict.fromkeys(labs, "all")
+    old = read_index(pack)
+    old_index = {(p["lab"], p["slug"]): p for p in old.get("pages", [])}
+    entries = {k: v for k, v in old_index.items() if k[0] not in modes}  # untouched labs keep their rows
+    old_failing = {(f["lab"], f["what"]): f for f in old.get("failing", [])}
+    failing = [f for f in old_failing.values() if f["lab"] not in modes]
 
-    def one_lab(lab: Lab) -> tuple[dict, list[dict]]:
-        found, report = {}, []
+    def one_lab(lab: Lab) -> tuple[dict, list[dict], list[dict]]:
+        found, report, failures = {}, [], []
+
+        def failure(what: str, error: str) -> None:
+            since = old_failing.get((lab.id, what), {}).get("since") or now_iso()
+            failures.append({"lab": lab.id, "what": what, "since": since, "error": error[:200]})
+
         pages = [p for p in manifest.pages if p.lab == lab.id]
         try:
-            pages += discover(lab, manifest.pages)
+            discovered, complete = discover(lab, manifest.pages, fetcher)
         except Exception as exc:  # noqa: BLE001 - discovery is best effort
             log.warning("discovery failed for %s: %s", lab.id, exc)
+            discovered, complete = [], False
+        pages += discovered
+        if not complete:
+            # An index that couldn't be read says nothing about its pages: keep the ones it gave before.
+            failure("index", "an index could not be read")
+            have = {p.slug for p in pages}
+            fields = Page.__dataclass_fields__
+            pages += [Page(**{k: v for k, v in e.items() if k in fields})
+                      for (lab_id, slug), e in old_index.items()
+                      if lab_id == lab.id and e.get("discovered") and slug not in have]
         failed = 0
         if progress:
             progress(lab.id, 0, len(pages), 0)
@@ -258,8 +337,17 @@ def refresh(labs: list[str] | None = None, pack: Path = PACK, manifest: Manifest
             key = (page.lab, page.slug)
             prev = old_index.get(key)
             path = pack / page.file
+            good = bool(prev) and path.exists() and not prev.get("stale")
+            kept = asdict(page) | {"file": page.file} | {
+                k: prev[k] for k in ("sha256", "chars", "content_type", "fetched_at", "etag", "modified")
+                if prev and k in prev}
+            if good and modes[lab.id] == "new":
+                found[key] = kept
+                continue
+            # The validators belong to the copy in this pack; a changed selector needs the page again.
+            saved = kept if good and prev.get("select", "") == page.select else None
             try:
-                text, ctype = fetch_page(page)
+                got = fetch_page(page, fetcher, saved)
             except Gone as exc:
                 report.append({"lab": page.lab, "slug": page.slug, "status": "removed", "error": str(exc)})
                 path.unlink(missing_ok=True)
@@ -267,50 +355,58 @@ def refresh(labs: list[str] | None = None, pack: Path = PACK, manifest: Manifest
                 failed += 1
                 report.append({"lab": page.lab, "slug": page.slug, "status": "failed", "error": str(exc)})
                 if prev and path.exists():
-                    found[key] = prev | {"stale": True}
+                    found[key] = kept | {"stale": True, "stale_since": prev.get("stale_since") or now_iso()}
+                else:
+                    failure(page.slug, str(exc))  # a new page that has never been fetched
             else:
-                sha = content_hash(text)
-                status = "new" if not prev else ("changed" if prev.get("sha256") != sha else "unchanged")
-                path.parent.mkdir(parents=True, exist_ok=True)
-                if status != "unchanged" or not path.exists():
-                    path.write_text(text)
-                fetched = datetime.now(UTC).isoformat(timespec="seconds")
-                found[key] = asdict(page) | {
-                    "file": page.file, "sha256": sha, "chars": len(text), "content_type": ctype,
-                    "fetched_at": fetched if status != "unchanged" else prev.get("fetched_at", fetched),
-                }
-                report.append({"lab": page.lab, "slug": page.slug, "status": status, "chars": len(text)})
+                if got is None:  # 304: the saved copy is current
+                    found[key] = kept
+                    report.append({"lab": page.lab, "slug": page.slug, "status": "unchanged", "chars": prev["chars"]})
+                else:
+                    text, ctype, resp = got
+                    sha = content_hash(text)
+                    status = "new" if not prev else ("changed" if prev.get("sha256") != sha else "unchanged")
+                    if status != "unchanged" or not path.exists():
+                        write_if_changed(path, text)
+                    fetched = now_iso()
+                    found[key] = asdict(page) | validators(resp) | {
+                        "file": page.file, "sha256": sha, "chars": len(text), "content_type": ctype,
+                        "fetched_at": fetched if status != "unchanged" else prev.get("fetched_at", fetched),
+                    }
+                    report.append({"lab": page.lab, "slug": page.slug, "status": status, "chars": len(text)})
             if progress:
                 progress(lab.id, n, len(pages), failed)
-        # Pages that left the manifest and the index are dropped (Git history keeps them).
+        # Pages that left the manifest, or that a readable index no longer lists, are dropped
+        # (Git history keeps them).
         current = {(p.lab, p.slug) for p in pages}
         for key in [k for k in old_index if k[0] == lab.id and k not in current]:
             (pack / old_index[key]["file"]).unlink(missing_ok=True)
             report.append({"lab": key[0], "slug": key[1], "status": "removed", "error": "no longer listed"})
-        return found, report
+        return found, report, failures
 
     report = []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        for found, rows in pool.map(one_lab, [lab for lab in manifest.labs if lab.id in wanted]):
+        for found, rows, failures in pool.map(one_lab, [lab for lab in manifest.labs if lab.id in modes]):
             entries.update(found)
             report += rows
-    for alias in write_index(pack, manifest, list(entries.values())):
+            failing += failures
+    for alias in write_index(pack, manifest, list(entries.values()), fetcher, failing):
         report.append({"lab": "alias", "slug": alias, "status": "alias"})
     return report
 
 
-def resolve_aliases(manifest: Manifest) -> dict:
+def resolve_aliases(manifest: Manifest, fetcher: Fetcher) -> dict:
     """Aliases such as ChatGPT's "Latest": read the current mapping from its official page."""
     out = {}
     for name, spec in manifest.aliases.items():
         value, source = spec.get("value", ""), "manifest"
         if spec.get("url") and spec.get("pattern"):
             try:
-                status, raw, headers = get(spec["url"])
-                text = raw.decode("utf-8", errors="replace")
-                if "html" in headers.get("Content-Type", ""):
+                resp = fetcher.resource(spec["url"])
+                text = resp.text
+                if "html" in resp.content_type:
                     text = html_to_md(text)
-                if status == 200 and (m := re.search(spec["pattern"], text)):
+                if resp.status == 200 and (m := re.search(spec["pattern"], text)):
                     found = m.group(1).strip()
                     value = spec.get("map", {}).get(found, found)
                     source = spec["url"]
@@ -320,33 +416,36 @@ def resolve_aliases(manifest: Manifest) -> dict:
     return out
 
 
-def write_index(pack: Path, manifest: Manifest, entries: list[dict]) -> list[str]:
-    """Write index.json, SKILL.md and per-lab INDEX.md when anything but timestamps changed.
+def write_index(pack: Path, manifest: Manifest, entries: list[dict], fetcher: Fetcher,
+                failing: list[dict] | None = None) -> list[str]:
+    """Write index.json, SKILL.md and each lab's INDEX.md; a file is rewritten only when its content
+    changes, so an edit to the skill template reaches the pack on the next run.
+
+    `failing` lists what has no copy to fall back on: new pages never fetched, and unreadable indexes.
 
     Returns the aliases whose value changed (e.g. ChatGPT "Latest" moving to a new model)."""
     entries.sort(key=lambda e: (e["lab"], e["kind"] != "general", e["slug"]))
     old = read_index(pack)
     index = {
-        "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "generated_at": now_iso(),
         "labs": [asdict(lab) for lab in manifest.labs],
         "models": [asdict(m) for m in manifest.models],
-        "aliases": resolve_aliases(manifest),
+        "aliases": resolve_aliases(manifest, fetcher),
         "pages": entries,
+        "failing": sorted(failing or [], key=lambda f: (f["lab"], f["what"])),
     }
     moved = [f"{k}: {old.get('aliases', {}).get(k, {}).get('value')} -> {v['value']}"
              for k, v in index["aliases"].items()
              if old.get("aliases") and old["aliases"].get(k, {}).get("value") != v["value"]]
     if {k: v for k, v in old.items() if k != "generated_at"} == {k: v for k, v in index.items() if k != "generated_at"}:
-        return []
-    pack.mkdir(parents=True, exist_ok=True)
-    (pack / "index.json").write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n")
-    (pack / "SKILL.md").write_text(render_skill(index))
+        index["generated_at"] = old["generated_at"]  # nothing but the clock moved
+    write_if_changed(pack / "index.json", json.dumps(index, indent=2, ensure_ascii=False) + "\n")
+    write_if_changed(pack / "SKILL.md", render_skill(index))
     by_lab: dict[str, list[dict]] = {}
     for page in entries:
         by_lab.setdefault(page["lab"], []).append(page)
     for lab in index["labs"]:
-        (pack / lab["id"]).mkdir(exist_ok=True)
-        (pack / lab["id"] / "INDEX.md").write_text(render_lab_index(lab, by_lab.get(lab["id"], [])))
+        write_if_changed(pack / lab["id"] / "INDEX.md", render_lab_index(lab, by_lab.get(lab["id"], [])))
     return moved
 
 
@@ -427,55 +526,94 @@ def notify(title: str, message: str) -> None:
     subprocess.run(["osascript", "-e", script], capture_output=True)
 
 
+def stale_pages(index: dict) -> list[dict]:
+    return [p for p in index.get("pages", []) if p.get("stale")]
+
+
+def failing_since(index: dict) -> dict[str, str]:
+    """Everything that isn't updating, with when it began: pages kept at their last copy, new
+    pages never fetched, and indexes that can't be read."""
+    out = {f"{p['lab']}/{p['slug']}": p.get("stale_since", "") for p in stale_pages(index)}
+    return out | {f"{f['lab']}/{f['what']}": f["since"] for f in index.get("failing", [])}
+
+
+def stale_notice(index: dict, state: dict) -> str:
+    """One line naming what has failed to update for over a day, each reported once per failure;
+    '' when there is nothing new to report."""
+    told = state["notified"].setdefault("stale", [])
+    limit = (datetime.now(UTC) - STALE_NOTICE_AFTER).isoformat(timespec="seconds")
+    stale = failing_since(index)
+    told[:] = [k for k in told if k in stale]  # a recovered page can be reported again next time
+    due = [k for k, since in stale.items() if since and since <= limit and k not in told]
+    told += due
+    if not due:
+        return ""
+    return f"not updating for over a day ({len(due)}): {', '.join(due[:6])}{'…' if len(due) > 6 else ''}"
+
+
 # --- watching ---------------------------------------------------------------------------------
 
-def check_signals(manifest: Manifest, state: dict) -> list[str]:
-    """Labs whose signal pages changed since the last check (conditional GET, then content hash)."""
-    changed = []
+def check_signals(manifest: Manifest, fetcher: Fetcher) -> dict[str, str]:
+    """Labs whose signal pages or indexes changed since the last check.
+
+    A changed signal page (a model list, release notes) gives "all": every page of the lab is
+    checked again. A changed index alone gives "new": discovery runs and only new pages are fetched."""
+    changed: dict[str, str] = {}
     for lab in manifest.labs:
-        for url in [*lab.signals, *lab.indexes]:
-            prev = state["signals"].get(url, {})
+        for url, mode in [*((u, "all") for u in lab.signals), *((u, "new") for u in lab.indexes)]:
+            seen_before = url in fetcher.resources  # an earlier run, or a fetch, saved its body
             try:
-                status, raw, headers = get(url, etag=prev.get("etag", ""), modified=prev.get("modified", ""))
+                resp = fetcher.resource(url)
             except Exception as exc:  # noqa: BLE001
                 log.warning("signal %s: %s", url, exc)
                 continue
-            if status == 304 or status != 200:
+            saved = fetcher.resources.setdefault(url, {})
+            if resp.status != 200 or (not resp.changed and saved.get("sha256")):
                 continue
-            text = raw.decode("utf-8", errors="replace")
-            if "html" in headers.get("Content-Type", ""):
+            text = resp.text
+            if "html" in resp.content_type:
                 try:
                     text = html_to_md(text)
                 except ValueError:
                     pass
-            sha = content_hash(text)
-            state["signals"][url] = {"sha256": sha, "etag": headers.get("ETag", ""),
-                                     "modified": headers.get("Last-Modified", "")}
-            if prev and prev.get("sha256") != sha and lab.id not in changed:
-                changed.append(lab.id)
+            before, saved["sha256"] = saved.get("sha256"), content_hash(text)
+            # Without an earlier hash, a body that differs from the saved one still counts.
+            moved = before != saved["sha256"] if before else (seen_before and resp.changed)
+            if moved and changed.get(lab.id) != "all":
+                changed[lab.id] = mode
     return changed
 
 
 def watch(pack: Path = PACK, force_full: bool = False, manifest: Manifest | None = None,
           use_git: bool = True, notify_changes: bool = True, progress=None) -> dict:
-    """One watcher pass: poll signals; refresh labs that changed, or everything once a day.
+    """One watcher pass: poll signals; refresh labs that changed, or everything once a day. Pages
+    whose last fetch failed are tried again on every pass.
 
     An embedding app passes its own manifest and turns off Git and notifications."""
     manifest = manifest or load_manifest()
     state = load_state()
-    first_run = not state["signals"] or not (pack / "index.json").exists()
-    changed = check_signals(manifest, state)
+    fetcher = fetcher_for(state)
+    first_run = not (pack / "index.json").exists()
+    changed = check_signals(manifest, fetcher)
     last_full = datetime.fromisoformat(state["last_full"]) if state.get("last_full") else None
     full = force_full or first_run or not last_full or datetime.now(UTC) - last_full > FULL_REFRESH_EVERY
-    labs = None if full else changed
+    if full:
+        modes = {lab.id: "all" for lab in manifest.labs}
+    else:
+        modes = {name.split("/")[0]: "new" for name in failing_since(read_index(pack))} | changed
     report, summary = [], ""
-    if full or changed:
-        report = refresh(labs, pack, manifest, progress=progress)
+    if modes:
+        report = refresh(modes, pack, manifest, progress=progress, fetcher=fetcher)
         summary = commit(pack, report) if use_git else summarize(report)
         if full:
-            state["last_full"] = datetime.now(UTC).isoformat(timespec="seconds")
+            state["last_full"] = now_iso()
+    index = read_index(pack)
+    stale = stale_notice(index, state)
     save_state(state)
-    if summary and notify_changes:
+    if notify_changes and summary:
         notify("Prompting guides updated", summary)
+    if notify_changes and stale:
+        notify("Prompting guides: not updating", stale)
     failed = [r for r in report if r["status"] == "failed"]
-    return {"full": full, "signal_changes": changed, "summary": summary, "failed": failed}
+    return {"full": full, "signal_changes": sorted(changed), "summary": summary, "failed": failed,
+            "stale": sorted(failing_since(index))}

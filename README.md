@@ -22,10 +22,12 @@ Adding a lab or page means one line in `manifest.toml`; pull requests are welcom
 
   The pack is its own local Git repository, so every change a lab makes is a commit. It is never pushed.
 - The **watcher**, LaunchAgent `local.prompting-guides.watch`, runs hourly:
-  - It polls each lab's signals using conditional requests. A change re-downloads that whole lab.
-  - Once a day it re-downloads everything.
-  - Changes are committed in the pack, and a macOS notification lists them.
-  - Lines such as "Updated: 5 minutes ago" are ignored when deciding whether a page changed.
+  - It polls each lab's signals and indexes. A changed signal re-checks every page of that lab; a changed index only adds the pages it newly lists.
+  - Once a day it checks every page.
+  - Requests are conditional wherever the server supports it, so an unchanged page isn't downloaded again; 429 and 5xx responses are retried.
+  - A page that fails to download keeps its last copy and is tried again every hour. A page is removed only when its URL returns 404 or 410, or when an index that was read successfully no longer lists it.
+  - Changes are committed in the pack, and a macOS notification lists them, along with pages that have been failing for over a day.
+  - Lines such as "Updated: 5 minutes ago" and image addresses are ignored when deciding whether a page changed.
 
 Codex, Muse and Antigravity read `~/.agents/skills` directly. `install` links the pack into `~/.claude/skills`, `~/.grok/skills` and `~/.gemini/config/skills`.
 
@@ -45,7 +47,7 @@ uv sync
 uv run pytest -q
 ```
 
-`PROMPTING_GUIDES_PACK` overrides the pack location. Logs are in `~/Library/Logs/prompting-guides/`, and watcher state is in `~/Library/Application Support/prompting-guides/state.json`.
+`PROMPTING_GUIDES_PACK` overrides the pack location. Logs are in `~/Library/Logs/prompting-guides/`. Watcher state is in `~/Library/Application Support/prompting-guides/state.json`, with the last copy of each index and signal in `state-cache/` beside it.
 
 ## Licence and copyright
 

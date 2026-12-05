@@ -1,4 +1,4 @@
-from prompting_guides import core
+from prompting_guides import core, net
 
 
 def test_manifest_loads_and_slugs_unique():
@@ -26,8 +26,9 @@ def test_volatile_lines_do_not_count_as_changes():
 
 def test_discover_filters(monkeypatch):
     index = b"- [New](https://d/x/prompting-claude-opus-6.md)\n- [Old](https://d/x/prompting-claude-opus-5.md)\n- [Other](https://d/x/pricing.md)"
-    monkeypatch.setattr(core, "get", lambda url, **kw: (200, index, {}))
+    monkeypatch.setattr(net, "get", lambda url, **kw: net.Response(200, index))
     lab = core.Lab(id="anthropic", name="A", indexes=["https://d/llms.txt"], discover=[r"prompting-claude-[a-z0-9-]+\.md$"],
                    ignore=[r"prompting-claude-opus-5\.md$"], model_from=[r"prompting-claude-([a-z0-9-]+)\.md$"], model_prefix="claude-")
-    found = core.discover(lab, [])
+    found, complete = core.discover(lab, [], net.Fetcher())
+    assert complete
     assert [(p.slug, p.models) for p in found] == [("prompting-claude-opus-6", ["claude-opus-6"])]

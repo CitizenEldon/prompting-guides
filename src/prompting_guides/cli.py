@@ -21,7 +21,9 @@ def _print(obj) -> None:
 
 
 def cmd_fetch(args) -> None:
-    report = core.refresh(args.lab or None, core.PACK)
+    state = core.load_state()
+    report = core.refresh(args.lab or None, core.PACK, fetcher=core.fetcher_for(state))
+    core.save_state(state)
     summary = core.commit(core.PACK, report)
     for row in report:
         if args.verbose or row["status"] != "unchanged":
@@ -46,10 +48,10 @@ def cmd_status(_args) -> None:
         "pack": str(core.PACK),
         "generated_at": index.get("generated_at"),
         "pages": by_lab,
-        "stale": [f"{p['lab']}/{p['slug']}" for p in pages if p.get("stale")],
+        "stale": {f"{p['lab']}/{p['slug']}": p.get("stale_since", "") for p in pages if p.get("stale")},
         "aliases": {k: v["value"] for k, v in index.get("aliases", {}).items()},
         "last_full_refresh": state.get("last_full"),
-        "signals_tracked": len(state.get("signals", {})),
+        "signals_tracked": len(state["http"].get("resources", {})),
         "watcher": subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{LABEL}"],
                                   capture_output=True).returncode == 0,
     })
