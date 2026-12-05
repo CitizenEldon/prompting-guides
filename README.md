@@ -13,19 +13,21 @@ Adding a lab or page means one line in `manifest.toml`; pull requests are welcom
 
 ## How it works
 
-- `manifest.toml` lists each lab's pages and its **signals**: small pages such as model lists, `llms.txt` indexes and release notes. Each lab can also have **discovery rules**, which automatically add new pages from its index, for example a new model's prompting page. Retired models' pages are ignored by pattern. The manifest also records each model's effort levels and default, and product aliases such as ChatGPT's "Latest" and the Gemini app's "Auto", which are read live from the labs' help pages.
+- `manifest.toml` lists each lab's pages and its **signals**: small pages such as model lists, `llms.txt` indexes and release notes. The manifest also records each model's effort levels and default, and product aliases such as ChatGPT's "Latest" and the Gemini app's "Auto", which are read live from the labs' help pages.
+- **Discovery:** every address in a lab's indexes (`llms.txt` files and sitemaps), and every link from a page in the pack to an official address, is a candidate. The pack's `ledger.json` holds one record per candidate: where it was found, whether it is included or ignored, the reason, and who decided (the manifest's page list, a manifest rule, or the classification model). A decision is reviewed when the candidate's title or description changes, when another page starts linking to it, or when the lab's model list changes. Candidates without a decision are not downloaded.
 - The **pack** is the installed skill at `~/.agents/skills/prompting-guides`:
   - `SKILL.md`: instructions, the lab list, the effort table and the aliases.
   - `<lab>/INDEX.md`: that lab's page list.
   - `<lab>/<page>.md`: the pages themselves, unedited.
   - `index.json`: source URLs and fetch dates.
+  - `ledger.json`: the discovery decisions. It holds addresses and titles, no page text.
 
   The pack is its own local Git repository, so every change a lab makes is a commit. It is never pushed.
 - The **watcher**, LaunchAgent `local.prompting-guides.watch`, runs hourly:
   - It polls each lab's signals and indexes. A changed signal re-checks every page of that lab; a changed index only adds the pages it newly lists.
   - Once a day it checks every page.
   - Requests are conditional wherever the server supports it, so an unchanged page isn't downloaded again; 429 and 5xx responses are retried.
-  - A page that fails to download keeps its last copy and is tried again every hour. A page is removed only when its URL returns 404 or 410, or when an index that was read successfully no longer lists it.
+  - A page that fails to download keeps its last copy and is tried again every hour. So does a page whose response is not the page: an HTML shell where Markdown is published, a sign-in or error page, or a body that has lost most of its headings. To accept such a change, delete the pack's copy. A page is removed only when its URL returns 404 or 410, or when an index that was read successfully no longer lists it.
   - Changes are committed in the pack, and a macOS notification lists them, along with pages that have been failing for over a day.
   - Lines such as "Updated: 5 minutes ago" and image addresses are ignored when deciding whether a page changed.
 

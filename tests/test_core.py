@@ -1,4 +1,4 @@
-from prompting_guides import core, net
+from prompting_guides import core, discovery, net
 
 
 def test_manifest_loads_and_slugs_unique():
@@ -24,11 +24,16 @@ def test_volatile_lines_do_not_count_as_changes():
     assert core.content_hash(a) != core.content_hash(a + " more")
 
 
-def test_discover_filters(monkeypatch):
+def test_discover_filters(monkeypatch, tmp_path):
     index = b"- [New](https://d/x/prompting-claude-opus-6.md)\n- [Old](https://d/x/prompting-claude-opus-5.md)\n- [Other](https://d/x/pricing.md)"
     monkeypatch.setattr(net, "get", lambda url, **kw: net.Response(200, index))
     lab = core.Lab(id="anthropic", name="A", indexes=["https://d/llms.txt"], discover=[r"prompting-claude-[a-z0-9-]+\.md$"],
                    ignore=[r"prompting-claude-opus-5\.md$"], model_from=[r"prompting-claude-([a-z0-9-]+)\.md$"], model_prefix="claude-")
-    found, complete = core.discover(lab, [], net.Fetcher())
-    assert complete
-    assert [(p.slug, p.models) for p in found] == [("prompting-claude-opus-6", ["claude-opus-6"])]
+    manifest = core.Manifest(labs=[lab], pages=[], models=[], aliases={})
+    found, read, unread = discovery.candidates(lab, manifest, tmp_path, [], net.Fetcher())
+    assert not unread
+    ledger = {"labs": {}, "records": {}}
+    pending = discovery.update(ledger, lab, manifest, found, read, [])
+    assert pending == ["https://d/x/pricing"]
+    pages = discovery.included_pages(ledger, lab, manifest)
+    assert [(p.slug, p.models) for p in pages] == [("prompting-claude-opus-6", ["claude-opus-6"])]

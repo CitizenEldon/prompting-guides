@@ -5,6 +5,7 @@ description = "Verbatim offline copies of AI labs' official prompting guides, in
 requires-python = ">=3.13"
 dependencies = [
     "beautifulsoup4>=4.15.0",
+    "markdown-it-py>=4.3.0",
     "markdownify>=1.2.3",
 ]
 

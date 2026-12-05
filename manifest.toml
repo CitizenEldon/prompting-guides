@@ -2,10 +2,12 @@
 #
 # [[lab]] fields: id, name, notes (shown in the skill index), signals (small pages polled hourly;
 # a change re-checks every page of the lab), indexes (llms.txt-style lists used for discovery and
-# polled hourly; a change adds new pages only; an index may list section indexes),
-# discover (URL regexes in the indexes that are added automatically), ignore (URL regexes never
-# added or followed), discover_kind (kind of a discovered page), model_from + model_prefix (model
-# id from a discovered URL).
+# polled hourly; a change adds new pages only; an index is an llms.txt file or a sitemap and may
+# list section indexes), discover (URL regexes of candidates that are included without asking the
+# model), ignore (URL regexes never included or followed), discover_kind (kind of a page included
+# by `discover`), model_from + model_prefix (model id from an included page's URL).
+# New settings go in new top-level tables, never as new [[lab]], page or model keys: released
+# builds that download this file reject keys they don't know.
 # pages: kind = general | model | effort | agent-env | chat-app | image | video | audio
 #        models = model ids the page is specific to ([] = whole lab); surfaces = where it applies
 #        (chatgpt, chatgpt-work, codex, claude-code, antigravity, gemini-cli, gemini-app, grok-build,
@@ -32,6 +34,41 @@ url = "https://support.google.com/gemini/answer/18648722?hl=en"
 pattern = 'Auto\**,\s+Gemini will select\s+\**(\w+)'
 map = { "Hydrogen" = "gemini-4-hydrogen", "Neon" = "gemini-4-neon", "Carbon" = "gemini-4-carbon" }
 value = "gemini-4-hydrogen"
+
+# --- Discovery -----------------------------------------------------------------------------------
+# Every address in a lab's indexes, and every link from its pages to an official address, is a
+# candidate. The pack's ledger.json records the decision about each one. A page listed below is
+# included; an address matching a lab's `ignore` or these rules is ignored with the reason given;
+# one matching a lab's `discover` is included; the classification model decides the rest.
+[discovery.ignore]
+'/api-reference/|/rest-api-reference/|/docs/en/api/|/api/reference/' = "API reference"
+'\.(png|jpe?g|gif|svg|webp|avif|mp4|webm|mov|mp3|wav|pdf|zip|json|ya?ml|ipynb|css|js|txt|xml)(\?|$)|/images/|/docs-assets/|/assets/' = "a media file or asset, not a page"
+'/(pricing|billing|rate-limits?|usage-tiers|quotas?|token-plan)(/|\.md|$)' = "pricing, billing or limits"
+'/(legal|terms|privacy|policies|terms-archive|compliance|compliance-security-posture)(/|\.md|$)' = "legal or compliance"
+'/(changelog|release-notes)(\.md)?$|/changelog/' = "release notes"
+'/(enterprise|admin|organization|oauth-apps|wif-providers|workload-identity-federation|account-and-billing|x-subscription|terraform|user-profiles|user_profiles)(/|\.md|$)' = "account or organisation administration"
+'/developers/sdk/|/cli-sdks-libraries/|/api/docs/libraries' = "SDK or library reference"
+'^https://aistudio\.google\.com/(prompts|apikey|app|live)(/|$)' = "a link into an app, not a page"
+
+# Official places outside a lab's documentation hosts, such as the skills its guides link to.
+[discovery.official]
+openai = ['^https://github\.com/openai/skills(/|$)']
+google = ['^https://(github\.com|raw\.githubusercontent\.com)/google-gemini/gemini-skills(/|$)']
+
+# --- Environments --------------------------------------------------------------------------------
+# Where a prompt runs, when the lab publishes guidance specific to it. lab = the lab that hosts it;
+# an environment can run other labs' models (Opus in Antigravity, any model in Grok Build).
+[environment]
+claude-code = { lab = "anthropic", name = "Claude Code" }
+claude-app = { lab = "anthropic", name = "Claude apps (claude.ai, desktop, mobile)" }
+chatgpt = { lab = "openai", name = "ChatGPT Chat" }
+chatgpt-work = { lab = "openai", name = "ChatGPT Work" }
+codex = { lab = "openai", name = "Codex (app, CLI, IDE extension)" }
+gemini-app = { lab = "google", name = "Gemini app" }
+antigravity = { lab = "google", name = "Antigravity" }
+gemini-cli = { lab = "google", name = "Gemini CLI" }
+grok-build = { lab = "xai", name = "Grok Build" }
+muse-code = { lab = "meta", name = "Muse Code" }
 
 # --- Anthropic ---------------------------------------------------------------------------------
 [[lab]]
@@ -304,7 +341,8 @@ models = [
 id = "deepseek"
 name = "DeepSeek"
 notes = "No official prompting guide (the old prompt library returns 404). Closest official material: thinking mode, the latest_reminder guide, tool calls."
-signals = ["https://api-docs.deepseek.com/updates.md", "https://api-docs.deepseek.com/sitemap.xml"]
+signals = ["https://api-docs.deepseek.com/updates.md"]
+indexes = ["https://api-docs.deepseek.com/sitemap.xml"]
 pages = [
   { slug = "thinking-mode", title = "Thinking mode", url = "https://api-docs.deepseek.com/guides/thinking_mode.md", kind = "effort" },
   { slug = "latest-reminder", title = "User metadata marker (latest_reminder)", url = "https://api-docs.deepseek.com/guides/latest_reminder.md" },

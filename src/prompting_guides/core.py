@@ -7,12 +7,12 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
 
 from .net import USER_AGENT, Fetcher, validators  # noqa: F401 - USER_AGENT is used by embedding apps
 
@@ -87,6 +87,9 @@ class Manifest:
     pages: list[Page]
     models: list[Model]
     aliases: dict[str, dict]
+    discovery: dict = field(default_factory=dict)  # ignore rules for every lab; extra official places
+    environments: dict[str, dict] = field(default_factory=dict)  # where prompts run: id -> lab, name
+    classification: dict = field(default_factory=dict)  # the model that classifies pages
 
 
 def load_manifest(path: Path = MANIFEST) -> Manifest:
@@ -103,7 +106,9 @@ def load_manifest(path: Path = MANIFEST) -> Manifest:
         labs.append(Lab(**known(Lab, raw)))
         pages += [Page(**known(Page, p | {"lab": raw["id"]})) for p in lab_pages]
         models += [Model(**known(Model, m | {"lab": raw["id"]})) for m in lab_models]
-    return Manifest(labs=labs, pages=pages, models=models, aliases=data.get("alias", {}))
+    return Manifest(labs=labs, pages=pages, models=models, aliases=data.get("alias", {}),
+                    discovery=data.get("discovery", {}), environments=data.get("environment", {}),
+                    classification=data.get("classification", {}))
 
 
 # --- pages ------------------------------------------------------------------------------------
@@ -132,9 +137,49 @@ class Gone(Exception):
     """The page no longer exists (404/410)."""
 
 
-def fetch_page(page: Page, fetcher: Fetcher, saved: dict | None = None):
+NOT_THE_PAGE = re.compile(r"^\s*(?:#+\s*)?(sign in|log in|access denied|just a moment|attention required|page not found|"
+                          r"too many requests|service unavailable|(error|404|403)\s*$)", re.I)
+HEADING_LINE = re.compile(r"^#{1,6}\s+\S")
+
+
+def headings(text: str) -> int:
+    """Headings outside code fences."""
+    count, fence = 0, ""
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if fence:
+            if stripped.startswith(fence) and not stripped.strip(fence[0]).strip():
+                fence = ""
+        elif m := re.match(r"(`{3,}|~{3,})", stripped):
+            fence = m.group(1)
+        elif HEADING_LINE.match(line):
+            count += 1
+    return count
+
+
+def broken(raw: str, text: str, is_html: bool, previous: str | None) -> str:
+    """Why a 200 response is not the page: an HTML shell where Markdown is published, a sign-in or
+    error page, or a body that has lost most of its headings. '' when it looks like the page."""
+    if is_html:
+        m = re.search(r"<title[^>]*>(.*?)</title>", raw, re.S | re.I)
+        title = m.group(1) if m else ""
+    else:
+        if raw.lstrip()[:100].lower().startswith(("<!doctype html", "<html")):
+            return "an HTML page where Markdown was expected"
+        title = next((ln for ln in text.splitlines() if ln.strip() and not ln.startswith("---")), "")
+    if NOT_THE_PAGE.search(title):
+        return f"looks like a sign-in or error page ({title.strip()[:60]!r})"
+    if previous:
+        before, now = headings(previous), headings(text)
+        if before >= 4 and now < before / 2:
+            return f"lost its headings ({before} before, {now} now)"
+    return ""
+
+
+def fetch_page(page: Page, fetcher: Fetcher, saved: dict | None = None, previous: str | None = None):
     """Return (markdown, content type, response) for one page, verbatim; None when the saved copy,
-    whose validators are in `saved`, is current (HTTP 304)."""
+    whose validators are in `saved`, is current (HTTP 304). `previous` is the last good copy: a
+    response that looks broken beside it is an error, so the caller keeps that copy."""
     resp = fetcher.page(page.url, saved)
     if resp.status == 304:
         return None
@@ -143,10 +188,15 @@ def fetch_page(page: Page, fetcher: Fetcher, saved: dict | None = None):
     if resp.status != 200:
         raise RuntimeError(f"{page.url}: HTTP {resp.status}")
     text = resp.text
-    if "html" in resp.content_type or page.select:
+    is_html = "html" in resp.content_type or bool(page.select)
+    if is_html:
         text = html_to_md(text, page.select)
     if len(text.strip()) < 300:
         raise RuntimeError(f"{page.url}: only {len(text)} chars; JavaScript-only page or wrong URL")
+    if why := broken(resp.text, text, is_html, previous):
+        raise RuntimeError(f"{page.url}: {why}")
+    if previous and len(text) < len(previous) / 2:  # a size change alone is accepted
+        log.warning("%s shrank from %s to %s chars", page.url, len(previous), len(text))
     return text, resp.content_type, resp
 
 
@@ -165,9 +215,6 @@ def content_hash(text: str) -> str:
     return hashlib.sha256(VOLATILE.sub("", IMAGE_URL.sub(r"\1\2", text)).encode()).hexdigest()
 
 
-LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
-
-
 def slug_from_url(url: str) -> str:
     path = url.split("?", 1)[0].split("#", 1)[0].rstrip("/")
     parts = [p.removesuffix(".md").removesuffix(".html") for p in path.split("/")]
@@ -175,67 +222,6 @@ def slug_from_url(url: str) -> str:
     if last.lower() in GENERIC_SLUGS and len(parts) > 1:
         last = f"{last}-{parts[-2]}"
     return re.sub(r"[^a-z0-9.-]+", "-", last.lower()).strip("-")
-
-
-def index_links(lab: Lab, fetcher: Fetcher) -> tuple[list[tuple[str, str]], bool]:
-    """(title, absolute URL) for every link in the lab's indexes and the section indexes they list.
-
-    The flag is False when any index could not be read: its pages are then unknown, not delisted."""
-    links, complete, seen = [], True, set()
-    queue = [(url, 1) for url in lab.indexes]
-    while queue:
-        index, depth = queue.pop(0)
-        if index in seen:
-            continue
-        seen.add(index)
-        try:
-            resp = fetcher.resource(index)
-        except Exception as exc:  # noqa: BLE001 - a network error leaves the listing unknown
-            log.warning("index %s: %s", index, exc)
-            complete = False
-            continue
-        found = LINK.findall(resp.text) if resp.status == 200 else []
-        if not found:  # an error, or a body without a single entry, says nothing about the pages
-            log.warning("index %s: HTTP %s, %s entries", index, resp.status, len(found))
-            complete = False
-            continue
-        for title, href in found:
-            url = urljoin(index, href)
-            if not url.startswith(("http://", "https://")):
-                continue
-            nested = urlsplit(url).path.endswith("/llms.txt") and urlsplit(url).netloc == urlsplit(index).netloc
-            if nested and depth < INDEX_DEPTH and not any(re.search(rx, url) for rx in lab.ignore):
-                queue.append((url, depth + 1))
-            links.append((title.strip(), url))
-    return links, complete
-
-
-def discover(lab: Lab, known: list[Page], fetcher: Fetcher) -> tuple[list[Page], bool]:
-    """Pages listed in the lab's indexes that match its discovery patterns and aren't in the manifest.
-
-    Also returns whether every index was read."""
-    if not (lab.indexes and lab.discover):
-        return [], True
-    links, complete = index_links(lab, fetcher)
-    known_urls = {p.url for p in known}
-    known_slugs = {p.slug for p in known if p.lab == lab.id}
-    found: dict[str, Page] = {}
-    for title, url in links:
-        if url in known_urls or not any(re.search(rx, url) for rx in lab.discover):
-            continue
-        if any(re.search(rx, url) for rx in lab.ignore):
-            continue
-        slug = slug_from_url(url)
-        if slug in known_slugs or slug in found:
-            continue
-        models = []
-        for rx in lab.model_from:
-            if m := re.search(rx, url):
-                models = [lab.model_prefix + m.group(1)]
-                break
-        found[slug] = Page(lab=lab.id, slug=slug, title=title, url=url, kind=lab.discover_kind, models=models,
-                           discovered=True)
-    return list(found.values()), complete
 
 
 # --- state ------------------------------------------------------------------------------------
@@ -286,17 +272,23 @@ def read_index(pack: Path = PACK) -> dict:
 
 
 def refresh(labs: list[str] | dict[str, str] | None = None, pack: Path = PACK, manifest: Manifest | None = None,
-            progress=None, workers: int = 4, fetcher: Fetcher | None = None) -> list[dict]:
+            progress=None, workers: int = 4, fetcher: Fetcher | None = None, decide=None) -> list[dict]:
     """Discover and fetch pages for the given labs (default all) into the pack; rebuild its index.
 
     `labs` is a list of lab ids, or {lab id: mode}: "all" checks every page (a conditional request
     where the server supports one), "new" runs discovery and fetches only pages without a good copy
     (new ones, and ones whose last fetch failed).
 
+    Discovery keeps the pack's ledger: every candidate address with the decision about it. Manifest
+    rules decide what they can; `decide(lab, candidates, keys, ledger)` is asked about the rest (the
+    classification model), and without it they stay pending and are not fetched.
+
     Labs are fetched in parallel (`workers`). `progress(lab, done, total, failed)` is called as each
     lab starts and after each page. Returns one report row per page: new / changed / unchanged /
     removed / failed.
     """
+    from . import discovery
+
     manifest = manifest or load_manifest()
     fetcher = fetcher or Fetcher()
     if labs is None:
@@ -306,6 +298,7 @@ def refresh(labs: list[str] | dict[str, str] | None = None, pack: Path = PACK, m
     old_index = {(p["lab"], p["slug"]): p for p in old.get("pages", [])}
     entries = {k: v for k, v in old_index.items() if k[0] not in modes}  # untouched labs keep their rows
     old_failing = {(f["lab"], f["what"]): f for f in old.get("failing", [])}
+    ledger, ledger_lock = discovery.read_ledger(pack), threading.Lock()
     failing = [f for f in old_failing.values() if f["lab"] not in modes]
 
     def one_lab(lab: Lab) -> tuple[dict, list[dict], list[dict]]:
@@ -316,20 +309,25 @@ def refresh(labs: list[str] | dict[str, str] | None = None, pack: Path = PACK, m
             failures.append({"lab": lab.id, "what": what, "since": since, "error": error[:200]})
 
         pages = [p for p in manifest.pages if p.lab == lab.id]
+        rows = [r for (lab_id, _), r in old_index.items() if lab_id == lab.id]
         try:
-            discovered, complete = discover(lab, manifest.pages, fetcher)
-        except Exception as exc:  # noqa: BLE001 - discovery is best effort
+            cands, read, unread = discovery.candidates(lab, manifest, pack, rows, fetcher)
+        except Exception as exc:  # noqa: BLE001 - discovery is best effort; the ledger keeps its decisions
             log.warning("discovery failed for %s: %s", lab.id, exc)
-            discovered, complete = [], False
-        pages += discovered
-        if not complete:
-            # An index that couldn't be read says nothing about its pages: keep the ones it gave before.
-            failure("index", "an index could not be read")
-            have = {p.slug for p in pages}
-            fields = Page.__dataclass_fields__
-            pages += [Page(**{k: v for k, v in e.items() if k in fields})
-                      for (lab_id, slug), e in old_index.items()
-                      if lab_id == lab.id and e.get("discovered") and slug not in have]
+            failure("discovery", str(exc))
+        else:
+            for index in unread:
+                failure(f"index {index}", "could not be read")
+            with ledger_lock:
+                models = [m.id for m in manifest.models if m.lab == lab.id]
+                pending = discovery.update(ledger, lab, manifest, cands, read, models)
+            if pending and decide:
+                try:
+                    decide(lab, cands, pending, ledger)
+                except Exception as exc:  # noqa: BLE001 - they stay pending and are asked about again
+                    log.warning("deciding candidates for %s: %s", lab.id, exc)
+        with ledger_lock:
+            pages += discovery.included_pages(ledger, lab, manifest)
         failed = 0
         if progress:
             progress(lab.id, 0, len(pages), 0)
@@ -347,10 +345,12 @@ def refresh(labs: list[str] | dict[str, str] | None = None, pack: Path = PACK, m
             # The validators belong to the copy in this pack; a changed selector needs the page again.
             saved = kept if good and prev.get("select", "") == page.select else None
             try:
-                got = fetch_page(page, fetcher, saved)
+                got = fetch_page(page, fetcher, saved, path.read_text() if good else None)
             except Gone as exc:
                 report.append({"lab": page.lab, "slug": page.slug, "status": "removed", "error": str(exc)})
                 path.unlink(missing_ok=True)
+                with ledger_lock:
+                    discovery.mark_gone(ledger, page.url)
             except Exception as exc:  # noqa: BLE001 - keep the last good copy
                 failed += 1
                 report.append({"lab": page.lab, "slug": page.slug, "status": "failed", "error": str(exc)})
@@ -376,8 +376,8 @@ def refresh(labs: list[str] | dict[str, str] | None = None, pack: Path = PACK, m
                     report.append({"lab": page.lab, "slug": page.slug, "status": status, "chars": len(text)})
             if progress:
                 progress(lab.id, n, len(pages), failed)
-        # Pages that left the manifest, or that a readable index no longer lists, are dropped
-        # (Git history keeps them).
+        # Pages that left the manifest, or that the ledger no longer includes, are dropped (Git
+        # history keeps them).
         current = {(p.lab, p.slug) for p in pages}
         for key in [k for k in old_index if k[0] == lab.id and k not in current]:
             (pack / old_index[key]["file"]).unlink(missing_ok=True)
@@ -390,6 +390,7 @@ def refresh(labs: list[str] | dict[str, str] | None = None, pack: Path = PACK, m
             entries.update(found)
             report += rows
             failing += failures
+    discovery.write_ledger(pack, ledger)
     for alias in write_index(pack, manifest, list(entries.values()), fetcher, failing):
         report.append({"lab": "alias", "slug": alias, "status": "alias"})
     return report
