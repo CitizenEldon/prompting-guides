@@ -5,18 +5,17 @@ description: Official prompting guides from AI labs (Anthropic, OpenAI, Google, 
 
 # Prompting guides
 
-Every file under this folder is a lab's own page, downloaded unedited. The labs chose their words carefully: follow them as written, and quote them rather than paraphrase when you explain a recommendation. Do not fill gaps with general prompting folklore. Where a lab publishes no prompting guide, say so.
+The files under `views/` hold the passages AI labs publish about writing prompts, sorted by the model, the environment and the kind of prompt they apply to. Every passage is the lab's own text, unedited. The labs chose their words carefully: follow them as written, and quote them rather than paraphrase when you explain a recommendation. Do not fill gaps with general prompting folklore. Where a lab publishes no prompting guidance, say so.
 
 ## How to use
 
-1. Identify the target: the lab, the exact model, and the environment the prompt will run in (chat app, API, a coding agent such as Claude Code, Codex or Antigravity, or image/video generation). Product names that hide the model, such as ChatGPT's "Latest", are resolved under **Product aliases** below.
-2. Open the lab's `INDEX.md` (listed under **Labs**) and read in full:
-   - the lab's general pages (`models` = all), skipping pages for other environments;
-   - every page listing the target model;
-   - pages whose **Surfaces** match where the prompt will run.
-   Paths are relative to this file. Read each page fully before writing; they are long because they're complete.
-3. Apply the guidance. When the lab's pages conflict, the more specific page (model, then environment) wins over the general one, and the newer one wins over the older.
-4. For reasoning effort, use **Models and reasoning effort**: pick the lowest level the lab's own guidance supports for the task, and say which page you followed.
-5. Each page's source URL and fetch date are in `index.json`. If you're online and a page matters a lot or looks out of date, you may check the source; prefer the downloaded copy otherwise.
+1. Find the target in the tables below: the model under **Models**, and where the prompt will run under **Environments**. Leave the environment out for the API or a product that isn't listed. Product names that hide the model, such as ChatGPT's "Latest", are resolved under **Product aliases**.
+2. Read in full, in parallel, the lab's general file, the model's file and the environment's file. Add the file under **By kind of prompt** for what you are writing: a system prompt, an instruction file or skill, a tool description, a brief for a subagent or another agent, or an image, video or audio prompt. When the environment belongs to another lab than the model, such as Claude in Antigravity, read that lab's file for the kind of prompt as well: it holds what the environment's maker says about its own rules, skills and agents. Paths are relative to this file. Each file ends with an `end of` line, and a file in parts says so at its top.
+3. Tell the user which files you read. If you couldn't read one in full, say which.
+4. Check the lab's page list, `<lab>/INDEX.md`, for a page marked "one task or feature" that matches what you are writing, such as a use-case guide or a guide to one product feature, and read it. Open the lab's pages themselves whenever you need more: the text around a passage, or API details.
+
+Apply the guidance as written. When passages conflict, the more specific one (model, then environment) wins over the general one, and then the one the lab dated later (`lab-date`, where the lab gives a date). A passage marked `models=`, `environments=` or `client=` applies only there. A passage marked `state="older copy"` comes from a page that has changed since; check the page itself.
+
+For reasoning effort, read `views/effort.md` and the lab's effort file listed under **Reasoning effort**. Pick the lowest level the lab's own guidance supports for the task, and say which passage you followed.
 
 When asked to revise a prompt, return the full revised prompt, then a short list of the changes and the guidance behind each. Keep the user's intent, facts and constraints; don't add requirements they didn't state.

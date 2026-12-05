@@ -75,10 +75,6 @@ class Model:
     name: str
     aliases: list[str] = field(default_factory=list)
     modality: str = "text"  # text | image | video | audio
-    efforts: list[str] = field(default_factory=list)
-    default_effort: str = ""
-    effort_pages: list[str] = field(default_factory=list)  # slugs that state when to use which level
-    notes: str = ""
 
 
 @dataclass
@@ -414,13 +410,14 @@ def resolve_aliases(manifest: Manifest, fetcher: Fetcher) -> dict:
             except Exception as exc:  # noqa: BLE001
                 log.warning("alias %s: %s", name, exc)
         out[name] = {"value": value, "source": source, "description": spec.get("description", "")}
+        if spec.get("routed"):  # the product picks the model per request: the value is only its usual pick
+            out[name]["routed"] = True
     return out
 
 
 def write_index(pack: Path, manifest: Manifest, entries: list[dict], fetcher: Fetcher,
                 failing: list[dict] | None = None) -> list[str]:
-    """Write index.json, SKILL.md and each lab's INDEX.md; a file is rewritten only when its content
-    changes, so an edit to the skill template reaches the pack on the next run.
+    """Write index.json (render.render writes SKILL.md, the labs' INDEX.md and the reading files).
 
     `failing` lists what has no copy to fall back on: new pages never fetched, and unreadable indexes.
 
@@ -441,61 +438,11 @@ def write_index(pack: Path, manifest: Manifest, entries: list[dict], fetcher: Fe
     if {k: v for k, v in old.items() if k != "generated_at"} == {k: v for k, v in index.items() if k != "generated_at"}:
         index["generated_at"] = old["generated_at"]  # nothing but the clock moved
     write_if_changed(pack / "index.json", json.dumps(index, indent=2, ensure_ascii=False) + "\n")
-    write_if_changed(pack / "SKILL.md", render_skill(index))
-    by_lab: dict[str, list[dict]] = {}
-    for page in entries:
-        by_lab.setdefault(page["lab"], []).append(page)
-    for lab in index["labs"]:
-        write_if_changed(pack / lab["id"] / "INDEX.md", render_lab_index(lab, by_lab.get(lab["id"], [])))
     return moved
 
 
 def _cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ")
-
-
-def render_lab_index(lab: dict, pages: list[dict]) -> str:
-    parts = [f"# {lab['name']}: page index\n\n",
-             "Files are the lab's pages, unedited. `models` all = applies to every model of this lab; "
-             "surfaces any = applies wherever the model runs.\n"]
-    if lab.get("notes"):
-        parts.append(f"\n{lab['notes']}\n")
-    parts.append("\n| File | Title | Kind | Models | Surfaces | Fetched |\n|---|---|---|---|---|---|\n")
-    for p in pages:
-        stale = " (stale)" if p.get("stale") else ""
-        parts.append(f"| `{p['slug']}.md` | {_cell(p['title'])} | {p['kind']} | {', '.join(p['models']) or 'all'} "
-                     f"| {', '.join(p['surfaces']) or 'any'} | {p['fetched_at'][:10]}{stale} |\n")
-    return "".join(parts)
-
-
-def render_skill(index: dict) -> str:
-    head = SKILL_HEAD.read_text().rstrip() + "\n"
-    by_lab: dict[str, list[dict]] = {}
-    for page in index["pages"]:
-        by_lab.setdefault(page["lab"], []).append(page)
-    parts = [head, "\n## Labs\n\n",
-             f"Pack generated {index['generated_at'][:10]}. Each lab's `INDEX.md` lists its pages with the models "
-             "and surfaces they apply to.\n\n| Lab | Index | Pages | Kinds | Note |\n|---|---|---|---|---|\n"]
-    for lab in index["labs"]:
-        pages = by_lab.get(lab["id"], [])
-        kinds = sorted({p["kind"] for p in pages})
-        parts.append(f"| {_cell(lab['name'])} | `{lab['id']}/INDEX.md` | {len(pages)} | {', '.join(kinds)} "
-                     f"| {_cell(lab.get('notes', '')) or '-'} |\n")
-    models = [m for m in index["models"] if m.get("efforts") or m.get("notes")]
-    if models:
-        parts.append("\n## Models and reasoning effort\n\n"
-                     "Levels as the lab names them. The listed files are where the lab says when to use each "
-                     "level; read those passages before choosing.\n\n"
-                     "| Model | Id | Effort levels | Default | Guidance in | Notes |\n|---|---|---|---|---|---|\n")
-        for m in models:
-            files = ", ".join(f"`{m['lab']}/{s}.md`" for s in m.get("effort_pages", []))
-            parts.append(f"| {_cell(m['name'])} | `{m['id']}` | {', '.join(m['efforts']) or '-'} "
-                         f"| {m.get('default_effort') or '-'} | {files or '-'} | {_cell(m.get('notes', '')) or '-'} |\n")
-    if index.get("aliases"):
-        parts.append("\n## Product aliases\n\n| Alias | Currently | Source |\n|---|---|---|\n")
-        for name, a in index["aliases"].items():
-            parts.append(f"| {_cell(a.get('description') or name)} | `{a['value']}` | {a['source']} |\n")
-    return "".join(parts)
 
 
 # --- git and notifications ----------------------------------------------------------------------
@@ -538,12 +485,12 @@ def failing_since(index: dict) -> dict[str, str]:
     return out | {f"{f['lab']}/{f['what']}": f["since"] for f in index.get("failing", [])}
 
 
-def stale_notice(index: dict, state: dict) -> str:
+def stale_notice(index: dict, state: dict, also: dict[str, str] | None = None) -> str:
     """One line naming what has failed to update for over a day, each reported once per failure;
-    '' when there is nothing new to report."""
+    '' when there is nothing new to report. `also`: other things that are waiting, with since when."""
     told = state["notified"].setdefault("stale", [])
     limit = (datetime.now(UTC) - STALE_NOTICE_AFTER).isoformat(timespec="seconds")
-    stale = failing_since(index)
+    stale = failing_since(index) | (also or {})
     told[:] = [k for k in told if k in stale]  # a recovered page can be reported again next time
     due = [k for k, since in stale.items() if since and since <= limit and k not in told]
     told += due
@@ -585,15 +532,64 @@ def check_signals(manifest: Manifest, fetcher: Fetcher) -> dict[str, str]:
     return changed
 
 
-def watch(pack: Path = PACK, force_full: bool = False, manifest: Manifest | None = None,
-          use_git: bool = True, notify_changes: bool = True, progress=None) -> dict:
-    """One watcher pass: poll signals; refresh labs that changed, or everything once a day. Pages
-    whose last fetch failed are tried again on every pass.
+def waiting(pack: Path, state: dict, unsorted: list[str]) -> dict[str, str]:
+    """What the model step still owes, with when each began waiting: a lab's discovered pages
+    without a decision, and pages whose text hasn't been sorted (`unsorted`: "lab/slug" names)."""
+    from . import discovery
 
-    An embedding app passes its own manifest and turns off Git and notifications."""
+    out: dict[str, str] = {}
+    for rec in discovery.read_ledger(pack)["records"].values():
+        if rec.get("review"):
+            key = f"{rec['lab']}/undecided pages"
+            since = rec.get("review_since") or rec["at"]
+            out[key] = min(out.get(key, since), since)
+    seen = state.setdefault("unsorted", {})
+    for name in list(seen):
+        if name not in unsorted:
+            del seen[name]
+    for name in unsorted:
+        out[f"{name} (unsorted)"] = seen.setdefault(name, now_iso())
+    return out
+
+
+def notable(report: list[dict], before: dict, after: dict) -> str:
+    """The changes worth a notification: new pages, new model files, changed effort facts and
+    alias changes. Everything else is in the pack's Git history."""
+    parts = []
+    for status, label in (("new", "new pages"), ("alias", "alias changed")):
+        if names := [r["slug"] for r in report if r["status"] == status]:
+            parts.append(f"{label}: {', '.join(names[:6])}{'…' if len(names) > 6 else ''}")
+    if before:
+        def model_files(view):
+            return {k.rsplit("/", 1)[1][:-3] for k in view.get("files", {}) if k.startswith("skill/") and "/models/" in k}
+
+        def facts(view):
+            return {json.dumps({k: v for k, v in f.items() if k != "sources"}, sort_keys=True): f for f in view.get("effort", [])}
+
+        if models := sorted(model_files(after) - model_files(before)):
+            parts.append(f"new models: {', '.join(models[:6])}")
+        old, new = facts(before), facts(after)
+        if changed := sorted({f["model"] or f["lab"] for k, f in new.items() if k not in old}
+                             | {f["model"] or f["lab"] for k, f in old.items() if k not in new}):
+            parts.append(f"effort levels changed: {', '.join(changed[:6])}")
+    return "; ".join(parts)
+
+
+def watch(pack: Path = PACK, force_full: bool = False, manifest: Manifest | None = None,
+          use_git: bool = True, notify_changes: bool = True, progress=None, use_model: bool = True) -> dict:
+    """One watcher pass: poll signals; refresh labs that changed, or everything once a day; classify
+    the pages whose text changed; render the reading files; commit the pack; notify. Pages whose
+    last fetch failed are tried again on every pass.
+
+    Only a machine with a classification key runs the model step; elsewhere new candidates stay
+    undecided and changed pages keep their earlier passages. An embedding app passes its own
+    manifest and turns off Git and notifications."""
+    from . import classify, render
+
     manifest = manifest or load_manifest()
     state = load_state()
     fetcher = fetcher_for(state)
+    model = classify.model_for(manifest) if use_model else None
     first_run = not (pack / "index.json").exists()
     changed = check_signals(manifest, fetcher)
     last_full = datetime.fromisoformat(state["last_full"]) if state.get("last_full") else None
@@ -602,19 +598,42 @@ def watch(pack: Path = PACK, force_full: bool = False, manifest: Manifest | None
         modes = {lab.id: "all" for lab in manifest.labs}
     else:
         modes = {name.split("/")[0]: "new" for name in failing_since(read_index(pack))} | changed
-    report, summary = [], ""
+    report = []
     if modes:
-        report = refresh(modes, pack, manifest, progress=progress, fetcher=fetcher)
-        summary = commit(pack, report) if use_git else summarize(report)
+        if not model:
+            classify.seed_decisions(pack)
+        decide = classify.decider(manifest, model, fetcher) if model else None
+        report = refresh(modes, pack, manifest, progress=progress, fetcher=fetcher, decide=decide)
         if full:
             state["last_full"] = now_iso()
+    # A page the model couldn't sort is tried again a day later, not on every pass.
+    tried = state.setdefault("sort_failed", {})
+    day_ago = (datetime.now(UTC) - timedelta(hours=24)).isoformat(timespec="seconds")
+    sorting = classify.classify_changed(pack, manifest, model, wait={n for n, when in tried.items() if when > day_ago})
+    for row in sorting:
+        name = f"{row['lab']}/{row['slug']}"
+        if row["status"] == "classified" or not model:
+            tried.pop(name, None)
+        elif row.get("error") != "waiting to be tried again":
+            tried[name] = now_iso()
+    try:
+        before = json.loads((pack / "views" / "index.json").read_text())
+    except (FileNotFoundError, json.JSONDecodeError):
+        before = {}
+    after = render.render(pack, manifest)
+    summary = commit(pack, report) if use_git else summarize(report)
     index = read_index(pack)
-    stale = stale_notice(index, state)
+    unsorted = [f"{r['lab']}/{r['slug']}" for r in sorting if r["status"] != "classified"]
+    # A machine set up to classify reports what waits for the model, also while its key can't be read.
+    owed = waiting(pack, state, unsorted) if model or classify.configured(manifest) else {}
+    stale = stale_notice(index, state, owed)
     save_state(state)
-    if notify_changes and summary:
-        notify("Prompting guides updated", summary)
+    news = notable(report, before, after)
+    if notify_changes and news:
+        notify("Prompting guides updated", news)
     if notify_changes and stale:
         notify("Prompting guides: not updating", stale)
     failed = [r for r in report if r["status"] == "failed"]
-    return {"full": full, "signal_changes": sorted(changed), "summary": summary, "failed": failed,
-            "stale": sorted(failing_since(index))}
+    return {"full": full, "signal_changes": sorted(changed), "summary": summary, "notified": news, "failed": failed,
+            "classified": sum(r["status"] == "classified" for r in sorting), "unsorted": unsorted,
+            "model_use": model.usage if model else None, "stale": sorted(failing_since(index))}

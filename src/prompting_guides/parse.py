@@ -22,7 +22,8 @@ JSX_CLOSE = re.compile(r"^\s*</(Tabs|Tab|CodeGroup|ContentModeSwitch)>\s*$")
 MARKDOC = re.compile(r"^\s*\{%\s*(/?)(tabs|tab)\b([^%]*)%\}\s*$")
 QUOTE_TAB = re.compile(r"^>\s*\[tab\]\s*(.+?)\s*$")
 BOLD_LABEL = re.compile(r"^\*\*`?([^*`]+)`?\*\*:?\s*$")
-BOLD_LED = re.compile(r"^(?:(?P<list>[*-]|\d+\.)\s+)?\*\*\[?(?P<label>[^\]*]+?)\]?(?:\([^)]*\))?:?\*\*")
+BOLD_LED = re.compile(r"^(?:(?P<list>[*-]|\d+\.)\s+)?\*\*(?P<label>[^*]+?)\*\*")
+LINK_TEXT = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 
 # Lines that are the same on every page of a site and say nothing about prompting. Each entry is
 # (first line, how far it runs): "quote" = the rest of that blockquote, "line" = that line only,
@@ -35,6 +36,7 @@ BOILERPLATE = [
     (re.compile(r"^This documentation is built and hosted on \[Mintlify\]"), "line"),
     (re.compile(r"""^<a id=["'][^"']*["'](?: className=["'][^"']*["'])?\s*(?:/>|>\s*</a>)\s*$"""), "line"),
     (re.compile(r"^#{1,3} Was this helpful\?\s*$"), "rest"),
+    (re.compile(r".*\bdata:[a-z]+/[\w.+-]+;base64,[A-Za-z0-9+/=]{200}"), "line"),  # an embedded media file
 ]
 
 
@@ -79,6 +81,7 @@ class _Variant:
     lang: str  # "python", "curl", another language, or "" when the label isn't a programming language
     start: int
     end: int
+    bare: bool = False  # a fence outside any tab container, set apart only by its bold label
 
 
 def _fences(lines: list[str], first: int) -> list[_Fence]:
@@ -226,9 +229,16 @@ def _containers(lines: list[str], first: int, fences: list[_Fence]):
         i += 1
     grouped = {i for g in groups for v in g for i in range(v.start, v.end)}
     # Runs of fences outside any container, with nothing between them but blank lines and an
-    # optional bold label on its own line ("**Python (OpenAI SDK)**").
+    # optional bold label on its own line ("**Python (OpenAI SDK)**"). A run counts as variants of
+    # one example only when a fence names a programming language or carries such a label: two
+    # plain text fences in a row are one passage.
     run: list[_Variant] = []
+    named = False
     prev_end = None
+
+    def variants(run: list[_Variant], named: bool) -> bool:
+        return len(run) > 1 and (named or any(v.lang for v in run))
+
     for f in fences:
         if f.start in grouped:
             continue
@@ -241,13 +251,15 @@ def _containers(lines: list[str], first: int, fences: list[_Fence]):
         gap_from = prev_end if prev_end is not None else begin
         joined = prev_end is not None and not any(lines[x].strip() for x in range(gap_from, begin))
         if not joined:
-            if len(run) > 1:
+            if variants(run, named):
                 groups.append(run)
-            run = []
+            run, named = [], False
+        named = named or label_line is not None
         label = BOLD_LABEL.match(lines[label_line].strip()).group(1) if label_line is not None else ""
         run.append(_fence_variant(f, lines, begin, label))
+        run[-1].bare = True
         prev_end = f.end
-    if len(run) > 1:
+    if variants(run, named):
         groups.append(run)
     return groups, clients, marker_lines
 
@@ -296,12 +308,13 @@ def _model_units(lines: list[str], start: int, end: int, taken: set[int], names:
             continue
         if not m.group("list") and i > start and lines[i - 1].strip():
             continue  # bold text in the middle of a paragraph
-        found.append((i, "list" if m.group("list") else "para", m.group("label").strip()))
+        label = LINK_TEXT.sub(r"\1", m.group("label")).strip(" :`")  # "[Fable 5.1](..) & [Mythos 5.1](..)"
+        found.append((i, "list" if m.group("list") else "para", label))
     def named(label: str) -> bool:
         return any(n.lower() in label.lower() for n in names)
 
     def name_like(label: str) -> bool:  # "Claude Opus 4.7", "`gpt-6-luna`": short, with a version
-        return named(label) or (len(label.split()) <= 6 and any(c.isdigit() for c in label))
+        return named(label) or (len(label.split()) <= 8 and any(c.isdigit() for c in label))
 
     out = []
     for form in ("para", "list"):
@@ -316,6 +329,15 @@ def _model_units(lines: list[str], start: int, end: int, taken: set[int], names:
             last = i
         out += [(i, label, last) for i, label in items]
     return out
+
+
+def model_names(manifest, lab: str) -> list[str]:
+    """The names, ids and aliases of a lab's models, as `parse` wants them."""
+    names = []
+    for m in manifest.models:
+        if m.lab == lab:
+            names += [m.id, m.name, *m.aliases, *(part.strip() for part in m.name.split("/"))]
+    return names
 
 
 def parse(text: str, model_names: list[str] | None = None) -> Parsed:
@@ -384,8 +406,11 @@ def parse(text: str, model_names: list[str] | None = None) -> Parsed:
         skip.append((carry[0], carry[2]))
 
     names = [n for n in (model_names or []) if len(n) > 2]
-    # Tabs that switch between something other than programming languages: models, clients, examples.
-    separate = [v for g in groups if not any(v.lang for v in g) for v in g]
+    # Tabs that switch between something other than programming languages (models, clients,
+    # examples): each tab is its own block. Bare labelled fences are only when a label names a
+    # model; other labelled examples ("Original prompt", "Improved prompt") stay with their text.
+    separate = [v for g in groups if not any(v.lang for v in g) and (
+        not g[0].bare or any(n.lower() in v.label.lower() for v in g for n in names)) for v in g]
     head_lines = {at for at, _, _ in heads}
     grouped = {i for g in groups for v in g for i in range(v.start, v.end)}
     blocks: list[Block] = []

@@ -208,7 +208,7 @@ def update(ledger: dict, lab: core.Lab, manifest: core.Manifest, found: dict[str
         fresh = rec is None
         if fresh:
             rec = records[key] = {"lab": lab.id, "decision": "pending", "reason": "", "by": "", "at": now,
-                                  "review": "new"}
+                                  "review": "new", "review_since": now}
         elif rec["lab"] != lab.id:
             continue  # another lab's record for the same address
         before = {r.rsplit(":", 1)[0] for r in rec.get("found", {}).get("pages", [])}
@@ -224,14 +224,17 @@ def update(ledger: dict, lab: core.Lab, manifest: core.Manifest, found: dict[str
             if (rec["decision"], rec["reason"], rec["by"]) != ruled:
                 rec.update(decision=ruled[0], reason=ruled[1], by=ruled[2], at=now)
             rec.pop("review", None)
+            rec.pop("review_since", None)
+            rec.pop("asked", None)
         elif rec["by"] in ("owner", "rule", "gone"):
             # The rule that decided it is gone from the manifest, or the address is listed again.
-            rec.update(decision="pending", reason="", by="", at=now, review="new")
+            rec.update(decision="pending", reason="", by="", at=now, review="new", review_since=now)
         elif rec["by"] and (changed or newly_linked or models_changed):
             # The earlier decision stays in force until the page is decided again.
             rec["review"] = ("title or description changed" if changed else
                              "newly linked from a page in the pack" if newly_linked else
                              "the lab's model list changed")
+            rec.setdefault("review_since", now)
         if rec.get("review"):
             pending.append(key)
     return pending
@@ -240,7 +243,8 @@ def update(ledger: dict, lab: core.Lab, manifest: core.Manifest, found: dict[str
 def decide(ledger: dict, key: str, decision: str, reason: str, who: str) -> None:
     rec = ledger["records"][key]
     rec.update(decision=decision, reason=reason, by=who, at=core.now_iso())
-    rec.pop("review", None)
+    for key in ("review", "review_since", "asked"):
+        rec.pop(key, None)
 
 
 def mark_gone(ledger: dict, url: str) -> None:

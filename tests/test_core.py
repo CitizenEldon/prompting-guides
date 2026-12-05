@@ -6,10 +6,6 @@ def test_manifest_loads_and_slugs_unique():
     keys = [(p.lab, p.slug) for p in m.pages]
     assert len(keys) == len(set(keys))
     assert {lab.id for lab in m.labs} >= {"anthropic", "openai", "google", "xai", "meta", "qwen", "moonshot", "zai", "deepseek", "minimax"}
-    slugs = {(p.lab, p.slug) for p in m.pages}
-    for model in m.models:
-        for s in model.effort_pages:
-            assert (model.lab, s) in slugs, (model.id, s)
 
 
 def test_slug_from_url_disambiguates_generic_names():

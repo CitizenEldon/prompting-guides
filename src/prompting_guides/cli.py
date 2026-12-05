@@ -21,9 +21,15 @@ def _print(obj) -> None:
 
 
 def cmd_fetch(args) -> None:
+    from . import classify, render
+
     state = core.load_state()
-    report = core.refresh(args.lab or None, core.PACK, fetcher=core.fetcher_for(state))
+    manifest, fetcher = core.load_manifest(), core.fetcher_for(state)
+    model = None if args.no_model else classify.model_for(manifest)
+    decide = classify.decider(manifest, model, fetcher) if model else None
+    report = core.refresh(args.lab or None, core.PACK, manifest, fetcher=fetcher, decide=decide)
     core.save_state(state)
+    render.render(core.PACK, manifest)
     summary = core.commit(core.PACK, report)
     for row in report:
         if args.verbose or row["status"] != "unchanged":
@@ -33,8 +39,43 @@ def cmd_fetch(args) -> None:
         sys.exit(1)
 
 
+def cmd_classify(args) -> None:
+    from . import classify
+
+    manifest = core.load_manifest()
+    model = classify.model_for(manifest)
+    if not model:
+        sys.exit("no classification key: see the settings.toml note in classify.py")
+    report = classify.classify_changed(
+        core.PACK, manifest, model, args.what or None,
+        progress=lambda n, total, row: print(f"{n}/{total} {row['status']:12} {row['lab']}/{row['slug']}  {row.get('error', '')}", flush=True))
+    print(json.dumps(model.usage))
+    if any(r["status"] != "classified" for r in report):
+        sys.exit(1)
+
+
+def cmd_render(_args) -> None:
+    from . import render
+
+    view = render.render(core.PACK, core.load_manifest())
+    for lab_id, lab in view["labs"].items():
+        print(f"{lab_id:<11} {len(lab['files']):>3} files  {lab['coverage']}")
+
+
+def cmd_target(args) -> None:
+    from . import targets
+
+    found = targets.resolve(targets.read_views(core.PACK), args.model or "", args.lab or "", args.env or "",
+                            args.kind or "")
+    for f in found["files"]:
+        print(f"{f['passages']:>4} passages  ~{max(1, round(f['chars'] / 4000)):>3}k tokens  {'  '.join(f['paths'])}")
+    for rel in found["missing"]:
+        print(f"   - nothing published for {rel}")
+    print(f"{found['lab']}: {found['coverage']}" + (f". {found['note']}" if found["note"] else ""))
+
+
 def cmd_watch(args) -> None:
-    _print(core.watch(core.PACK, force_full=args.full))
+    _print(core.watch(core.PACK, force_full=args.full, use_model=not args.no_model))
 
 
 def cmd_status(_args) -> None:
@@ -73,7 +114,7 @@ def link_skill() -> list[str]:
 def cmd_install(args) -> None:
     core.PACK.mkdir(parents=True, exist_ok=True)
     if not args.no_fetch:
-        cmd_fetch(argparse.Namespace(lab=None, verbose=False))
+        cmd_fetch(argparse.Namespace(lab=None, verbose=False, no_model=False))
     for path in link_skill():
         print(f"linked {path}")
     if not args.no_agent:
@@ -106,10 +147,22 @@ def main() -> None:
     f = sub.add_parser("fetch", help="download pages (all labs, or --lab) into the pack and commit")
     f.add_argument("--lab", action="append", help="lab id; repeatable")
     f.add_argument("-v", "--verbose", action="store_true")
+    f.add_argument("--no-model", action="store_true", help="leave undecided candidates pending")
     f.set_defaults(func=cmd_fetch)
     w = sub.add_parser("watch", help="one watcher pass: poll change signals, refresh what changed")
     w.add_argument("--full", action="store_true", help="refresh every lab now")
+    w.add_argument("--no-model", action="store_true", help="skip the classification step")
     w.set_defaults(func=cmd_watch)
+    c = sub.add_parser("classify", help="classify pages whose text or policy changed (needs the key)")
+    c.add_argument("what", nargs="*", help="lab or lab/page; default: every page")
+    c.set_defaults(func=cmd_classify)
+    sub.add_parser("render", help="write the reading files, SKILL.md and the indexes from the pack").set_defaults(func=cmd_render)
+    t = sub.add_parser("target", help="the reading files for a model, an environment and a kind of prompt")
+    t.add_argument("--model", help="model id or name, e.g. claude-opus-5-5")
+    t.add_argument("--lab", help="lab id, when the model is unknown or chosen by the product")
+    t.add_argument("--env", help="environment id, e.g. codex")
+    t.add_argument("--kind", choices=["system", "instructions", "tools", "delegation", "effort", "image", "video", "audio"])
+    t.set_defaults(func=cmd_target)
     sub.add_parser("status", help="what the pack holds").set_defaults(func=cmd_status)
     i = sub.add_parser("install", help="create the pack, link it into agent skill folders, start the watcher")
     i.add_argument("--no-fetch", action="store_true")

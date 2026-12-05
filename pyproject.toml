@@ -12,6 +12,11 @@ dependencies = [
 [project.scripts]
 prompting-guides = "prompting_guides.cli:main"
 
+[project.optional-dependencies]
+classify = [
+    "anthropic>=2.17.0",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=9.0",
