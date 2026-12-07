@@ -18,7 +18,9 @@ def resolve(views: dict, model: str = "", lab: str = "", environment: str = "", 
     """The files, in reading order, for a model (an id or another name the catalogue knows) or, when
     the model is unknown or chosen by the product, its lab. Each file is listed with its parts.
 
-    A model the catalogue doesn't list, and a routed product mode, get no model file."""
+    A model the catalogue doesn't list is taken to belong to `lab`, or else to the environment's
+    lab, and gets the file under its id if there is one. A routed product mode names no model, so
+    it gets no model file."""
     model_id = views["aliases"].get(re.sub(r"[^a-z0-9]", "", model.lower()), model)
     known = views["models"].get(model_id)
     # A model the catalogue doesn't know, named without its lab, is taken to be the environment's.

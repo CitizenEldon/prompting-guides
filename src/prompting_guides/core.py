@@ -107,6 +107,22 @@ def load_manifest(path: Path = MANIFEST) -> Manifest:
                     classification=data.get("classification", {}))
 
 
+def primary_guides(manifest: Manifest) -> set[tuple[str, str]]:
+    """(lab, slug) of each lab's primary guides: the pages the manifest lists as its general or
+    model guides, and for a lab with neither, the image, video and audio guides it lists. They are
+    labelled by the stronger model and their sections stay whole. The owner adjusts the list with
+    `primary_add` and `primary_remove` ("lab/slug" names) in the manifest's [classification] table."""
+    out = set()
+    for lab in manifest.labs:
+        pages = [p for p in manifest.pages if p.lab == lab.id]
+        mine = [p for p in pages if p.kind in ("general", "model")] or [
+            p for p in pages if p.kind in ("image", "video", "audio")]
+        out |= {(p.lab, p.slug) for p in mine}
+    cfg = manifest.classification
+    out |= {tuple(name.split("/", 1)) for name in cfg.get("primary_add", [])}
+    return out - {tuple(name.split("/", 1)) for name in cfg.get("primary_remove", [])}
+
+
 # --- pages ------------------------------------------------------------------------------------
 
 def html_to_md(html: str, select: str = "") -> str:
@@ -323,6 +339,7 @@ def refresh(labs: list[str] | dict[str, str] | None = None, pack: Path = PACK, m
                 except Exception as exc:  # noqa: BLE001 - they stay pending and are asked about again
                     log.warning("deciding candidates for %s: %s", lab.id, exc)
         with ledger_lock:
+            discovery.release_copies(ledger, lab, {r["slug"]: r.get("sha256") for r in rows})
             pages += discovery.included_pages(ledger, lab, manifest)
         failed = 0
         if progress:
@@ -372,6 +389,19 @@ def refresh(labs: list[str] | dict[str, str] | None = None, pack: Path = PACK, m
                     report.append({"lab": page.lab, "slug": page.slug, "status": status, "chars": len(text)})
             if progress:
                 progress(lab.id, n, len(pages), failed)
+        # One copy per page: where a lab publishes the same text at several addresses, the copy the
+        # manifest lists is kept (else the first by name), and the ledger remembers the others.
+        first: dict[str, tuple[str, str]] = {}
+        for key, entry in sorted(found.items(), key=lambda kv: (kv[1]["discovered"], kv[0])):
+            kept_key = first.setdefault(entry.get("sha256") or key[1], key)
+            if kept_key != key and entry["discovered"]:
+                del found[key]
+                (pack / entry["file"]).unlink(missing_ok=True)
+                report[:] = [r for r in report if (r["lab"], r["slug"]) != key or r["status"] == "failed"]
+                report.append({"lab": key[0], "slug": key[1], "status": "removed",
+                               "error": f"the same text as {kept_key[1]}"})
+                with ledger_lock:
+                    discovery.mark_copy(ledger, entry["url"], kept_key[1], entry["sha256"])
         # Pages that left the manifest, or that the ledger no longer includes, are dropped (Git
         # history keeps them).
         current = {(p.lab, p.slug) for p in pages}
@@ -552,27 +582,49 @@ def waiting(pack: Path, state: dict, unsorted: list[str]) -> dict[str, str]:
     return out
 
 
-def notable(report: list[dict], before: dict, after: dict) -> str:
-    """The changes worth a notification: new pages, new model files, changed effort facts and
-    alias changes. Everything else is in the pack's Git history."""
-    parts = []
+def retired(model_id: str, listed: list[str]) -> bool:
+    """Whether a model id the catalogue doesn't list is an earlier version of one it does:
+    `claude-opus-4-7` beside `claude-opus-5-5`. A newer version, or a family the catalogue lacks, is
+    a model the owner hasn't listed yet."""
+    def split(mid: str) -> tuple[str, tuple[int, ...]]:
+        parts = re.split(r"[-_. ]", mid.lower())
+        return "-".join(p for p in parts if not p.isdigit()), tuple(int(p) for p in parts if p.isdigit())
+
+    family, version = split(model_id)
+    return any(f == family and v >= version for f, v in map(split, listed))
+
+
+def notices(report: list[dict], before: dict, after: dict) -> dict[str, str]:
+    """What the owner is told after a run, by notification title. The summary names new pages and
+    alias changes. Three things get a message of their own: a section of a primary guide that left
+    the reading files, an effort entry that changed, and a model the catalogue doesn't list yet.
+    Everything else is in the pack's Git history."""
+    out, parts = {}, []
     for status, label in (("new", "new pages"), ("alias", "alias changed")):
         if names := [r["slug"] for r in report if r["status"] == status]:
             parts.append(f"{label}: {', '.join(names[:6])}{'…' if len(names) > 6 else ''}")
-    if before:
-        def model_files(view):
-            return {k.rsplit("/", 1)[1][:-3] for k in view.get("files", {}) if k.startswith("skill/") and "/models/" in k}
+    if parts:
+        out["Prompting guides updated"] = "; ".join(parts)
+    if not before:
+        return out
 
-        def facts(view):
-            return {json.dumps({k: v for k, v in f.items() if k != "sources"}, sort_keys=True): f for f in view.get("effort", [])}
+    def model_files(view):
+        return {k.rsplit("/", 1)[1][:-3] for k in view.get("files", {}) if k.startswith("skill/") and "/models/" in k}
 
-        if models := sorted(model_files(after) - model_files(before)):
-            parts.append(f"new models: {', '.join(models[:6])}")
-        old, new = facts(before), facts(after)
-        if changed := sorted({f["model"] or f["lab"] for k, f in new.items() if k not in old}
-                             | {f["model"] or f["lab"] for k, f in old.items() if k not in new}):
-            parts.append(f"effort levels changed: {', '.join(changed[:6])}")
-    return "; ".join(parts)
+    def facts(view):
+        return {json.dumps({k: v for k, v in f.items() if k != "sources"}, sort_keys=True): f for f in view.get("effort", [])}
+
+    listed = list(after.get("models", {}))
+    if models := sorted(m for m in model_files(after) - model_files(before) if m not in listed and not retired(m, listed)):
+        out["Prompting guides: a model the catalogue doesn't list"] = ", ".join(models[:6])
+    old, new = facts(before), facts(after)
+    if changed := sorted({f["model"] or f["lab"] for k, f in new.items() if k not in old}
+                         | {f["model"] or f["lab"] for k, f in old.items() if k not in new}):
+        out["Prompting guides: effort levels changed"] = ", ".join(changed[:6])
+    for page, headings in before.get("primary", {}).items():
+        if page in after.get("primary", {}) and (gone := [h for h in headings if h not in after["primary"][page]]):
+            out[f"Prompting guides: {page} lost a section"] = "; ".join(gone)[:200]
+    return out
 
 
 def watch(pack: Path = PACK, force_full: bool = False, manifest: Manifest | None = None,
@@ -627,12 +679,19 @@ def watch(pack: Path = PACK, force_full: bool = False, manifest: Manifest | None
     # A machine set up to classify reports what waits for the model, also while its key can't be read.
     owed = waiting(pack, state, unsorted) if model or classify.configured(manifest) else {}
     stale = stale_notice(index, state, owed)
+    news = notices(report, before, after)
+    # An owner's ruling that names no block (its text has changed) is reported once.
+    told = state["notified"].setdefault("override", [])
+    unmatched = after.get("unmatched_overrides", [])
+    if new := [k for k in unmatched if k not in told]:
+        news["Prompting guides: a ruling matches no block"] = ", ".join(new[:6])
+    told[:] = unmatched
     save_state(state)
-    news = notable(report, before, after)
-    if notify_changes and news:
-        notify("Prompting guides updated", news)
-    if notify_changes and stale:
-        notify("Prompting guides: not updating", stale)
+    if stale:
+        news["Prompting guides: not updating"] = stale
+    if notify_changes:
+        for title, message in news.items():
+            notify(title, message)
     failed = [r for r in report if r["status"] == "failed"]
     return {"full": full, "signal_changes": sorted(changed), "summary": summary, "notified": news, "failed": failed,
             "classified": sum(r["status"] == "classified" for r in sorting), "unsorted": unsorted,

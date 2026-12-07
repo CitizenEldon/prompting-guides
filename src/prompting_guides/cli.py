@@ -1,4 +1,4 @@
-"""`prompting-guides fetch | watch | status | install | uninstall`."""
+"""`prompting-guides fetch | watch | classify | render | blocks | target | status | install | uninstall`."""
 
 import argparse
 import json
@@ -47,7 +47,7 @@ def cmd_classify(args) -> None:
     if not model:
         sys.exit("no classification key: see the settings.toml note in classify.py")
     report = classify.classify_changed(
-        core.PACK, manifest, model, args.what or None,
+        core.PACK, manifest, model, args.what or None, batch=True if args.batch else None, rewrite=not args.no_rewrite,
         progress=lambda n, total, row: print(f"{n}/{total} {row['status']:12} {row['lab']}/{row['slug']}  {row.get('error', '')}", flush=True))
     print(json.dumps(model.usage))
     if any(r["status"] != "classified" for r in report):
@@ -60,6 +60,32 @@ def cmd_render(_args) -> None:
     view = render.render(core.PACK, core.load_manifest())
     for lab_id, lab in view["labs"].items():
         print(f"{lab_id:<11} {len(lab['files']):>3} files  {lab['coverage']}")
+    for key in view["unmatched_overrides"]:
+        print(f"the ruling {key!r} in [classification.override] matches no block")
+
+
+def cmd_blocks(args) -> None:
+    """A page's blocks as the labels see them. The hash is what `[classification.override]` names:
+    "lab/slug@<hash>" = { use = [...], models = [...], environments = [...], modality = "..." }."""
+    from . import classify, parse
+
+    manifest = core.load_manifest()
+    lab, _, slug = args.page.partition("/")
+    row = next((r for r in core.read_index(core.PACK)["pages"] if (r["lab"], r["slug"]) == (lab, slug)), None)
+    if not row:
+        sys.exit(f"no page {args.page} in the pack")
+    parsed = parse.parse((core.PACK / row["file"]).read_text(), parse.model_names(manifest, lab))
+    labels = classify.lab_labels(core.PACK / "classifications" / lab, manifest)
+    for b, h in zip(parsed.blocks, classify.block_hashes(row, parsed, manifest), strict=True):
+        label = labels.get(h)
+        ruling = classify.override_for(manifest, args.page, h)
+        shown = "no label" if not label else (
+            f"{','.join((label | ruling)['use'])}  models={','.join((label | ruling)['models']) or '-'}  "
+            f"environments={','.join((label | ruling)['environments']) or '-'}  {(label | ruling)['modality']}"
+            + (f"  units={label['units']}" if label.get("units") else "")
+            + (f"  rewrite={label['rw']['keep']}" if "rw" in label else "")
+            + (f"  [{label['by']}]" if label.get("by") else "") + ("  [owner's ruling]" if ruling else ""))
+        print(f"{h[:12]}  {b.n:>3}  {(' > '.join(b.path) or '(top)')[:70]}{' | ' + b.label if b.label else ''}\n{'':17}{shown}")
 
 
 def cmd_target(args) -> None:
@@ -155,7 +181,12 @@ def main() -> None:
     w.set_defaults(func=cmd_watch)
     c = sub.add_parser("classify", help="classify pages whose text or policy changed (needs the key)")
     c.add_argument("what", nargs="*", help="lab or lab/page; default: every page")
+    c.add_argument("--batch", action="store_true", help="use the Batches API (half the price, slower)")
+    c.add_argument("--no-rewrite", action="store_true", help="skip judging passages for rewriting")
     c.set_defaults(func=cmd_classify)
+    b = sub.add_parser("blocks", help="a page's blocks with their hashes and labels, for owner rulings")
+    b.add_argument("page", help="lab/slug")
+    b.set_defaults(func=cmd_blocks)
     sub.add_parser("render", help="write the reading files, SKILL.md and the indexes from the pack").set_defaults(func=cmd_render)
     t = sub.add_parser("target", help="the reading files for a model, an environment and a kind of prompt")
     t.add_argument("--model", help="model id or name, e.g. claude-opus-5-5")

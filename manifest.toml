@@ -73,28 +73,32 @@ grok-build = { lab = "xai", name = "Grok Build" }
 muse-code = { lab = "meta", name = "Muse Code" }
 
 # --- Classification ------------------------------------------------------------------------------
-# The one step that calls a model (classify.py): it decides the discovery candidates the rules
-# above leave open, and sorts each page's blocks by use, model and environment. A change of model,
-# effort or instructions re-classifies every page.
+# The one step that calls a model (classify.py). It decides the discovery candidates the rules
+# above leave open, and labels each page's blocks by use, model and environment. The fast model
+# labels a page twice, and the frontier model decides the blocks on which the two runs differ. The
+# primary guides (each lab's general and model guides) are labelled by the frontier model, twice,
+# and a block of theirs is left out only if both runs leave it out. A change of model, effort or
+# instructions labels every page again.
 [classification]
 model = "claude-haiku-5-5"
 effort = "high"
-refusal_fallback = false  # the API's server-side fallback, for models that have one (Haiku 5.5 has none)
-chosen = "2026-12-05"
+frontier = "claude-opus-5-5"
+frontier_effort = "high"
+primary_add = []     # "lab/slug": pages to treat as primary guides beyond the rule (general and model guides)
+primary_remove = []  # "lab/slug": general or model pages that are not prompting guides
+refusal_fallback = false  # the API's server-side fallback for the fast model (Haiku 5.5 has none); the frontier model always uses it
+chosen = "2026-12-07"
 reason = """
-The cheapest Claude model whose answers held up against Claude Fable 5.2's. On 9 pages (139 blocks) \
-its answers differed from Fable's no more than two runs of Fable differed from each other, and it \
-decided 199 of 203 discovery candidates the same way, at about a sixtieth of the price. Claude \
-Sonnet 5.5 differed more. One request holds a whole page or a lab's whole index (1M-token context) \
-and returns a schema-checked answer (structured outputs).\
+Two runs of any model, Claude Fable 5.2 included, give about one block in five a different use, so no single run is trusted. Claude Haiku 5.5 is the cheapest Claude model whose answers held up against Fable's: on 9 pages (139 blocks) it differed from Fable no more than two runs of Fable differed from each other, at about a sixtieth of the price. Claude Opus 5.5 settles what two Haiku runs disagree on and labels the primary guides, where a wrong label costs readers most. One request holds a whole page or a lab's whole index (1M-token context) and returns a schema-checked answer (structured outputs).\
 """
 
-# The owner's corrections to the model's answers, applied when the reading files are rendered. A key
-# is a page ("lab/slug") or one of its sections ("lab/slug#anchor", the anchor in a passage's
-# address; its subsections follow). Values: `use`, `models`, `environments`, as the model gives them.
+# The owner's rulings, applied when the reading files are rendered. A key names one block:
+# "lab/slug@<the first characters of its hash>", as `prompting-guides blocks lab/slug` lists them.
+# Values: `use`, `models`, `environments`, `modality`; an empty list clears a scope. A ruling whose
+# block has changed matches nothing, and the watcher says so.
 [classification.override]
-"deepseek/tool-calls#anthropic-api" = { use = ["tools"] }  # deferred tool loading; one line on tool descriptions
-"deepseek/chat-prefix-completion#sample-code" = { use = ["lookup"] }  # an API code sample
+"deepseek/tool-calls@8e21951b2388" = { use = ["tools"] }  # deferred tool loading; one line on tool descriptions
+"deepseek/chat-prefix-completion@59a48d3f14f0" = { use = ["lookup"] }  # an API code sample
 
 # --- Anthropic ---------------------------------------------------------------------------------
 [[lab]]

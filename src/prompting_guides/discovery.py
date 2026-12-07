@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
-from . import core
+from . import core, parse
 from .net import Fetcher
 
 log = logging.getLogger("prompting_guides")
@@ -127,7 +127,10 @@ def candidates(lab: core.Lab, manifest: core.Manifest, pack: Path, pages: list[d
             lines = (pack / row["file"]).read_text().splitlines()
         except FileNotFoundError:
             continue
+        code = {i for f in parse._fences(lines, 0) for i in range(f.start, f.end)}  # an example's links aren't the lab's
         for n, line in enumerate(lines, 1):
+            if n - 1 in code:
+                continue
             for match in HREF.finditer(line):
                 href = match.group(1) or match.group(2)
                 if href.startswith(("#", "mailto:", "tel:", "data:", "javascript:")):
@@ -141,7 +144,7 @@ def candidates(lab: core.Lab, manifest: core.Manifest, pack: Path, pages: list[d
                 if key not in out:
                     parts = urlsplit(key)
                     fetch = key
-                    if parts.netloc in md_hosts and not parts.query:
+                    if parts.netloc in md_hosts and not parts.query and parts.path and "." not in parts.path.rsplit("/", 1)[-1]:
                         fetch = key + ".md"
                     text = re.search(r"\[([^\]]*)\]\(\s*<?" + re.escape(href), line)
                     out[key] = Candidate(url=fetch, title=text.group(1).strip() if text else "")
@@ -170,10 +173,10 @@ def rule_decision(lab: core.Lab, manifest: core.Manifest, key: str, cand: Candid
     """(decision, reason, who decided) where the manifest settles it; None leaves it to the model."""
     if any(canonical(p.url) == key for p in manifest.pages if p.lab == lab.id):
         return "include", "listed in the manifest", "owner"
-    if reason := ignored(lab, cand.url):
+    if reason := ignored(lab, cand.url) or ignored(lab, key):
         return "ignore", reason, "rule"
     for rx, reason in manifest.discovery.get("ignore", {}).items():
-        if re.search(rx, cand.url):
+        if re.search(rx, cand.url) or re.search(rx, key):  # the address as linked, and as fetched (with .md)
             return "ignore", reason, "rule"
     if any(re.search(rx, cand.url) for rx in lab.discover):
         return "include", "matches a discovery rule", "rule"
@@ -218,14 +221,15 @@ def update(ledger: dict, lab: core.Lab, manifest: core.Manifest, found: dict[str
         rec.update(url=cand.url, title=cand.title or rec.get("title", ""), basis=basis,
                    found={"indexes": cand.indexes, "pages": cand.pages})
         ruled = rule_decision(lab, manifest, key, cand)
-        if rec["by"] == "gone" and not (changed or newly_linked) and not (ruled and ruled[2] == "owner"):
+        if rec["by"] == "copy" and not (ruled and ruled[2] == "owner"):
+            pass  # the same text as another page of the pack: `release_copies` says when to look again
+        elif rec["by"] == "gone" and not (changed or newly_linked) and not (ruled and ruled[2] == "owner"):
             pass  # its address stopped answering and nothing about its listing has changed
         elif ruled:
             if (rec["decision"], rec["reason"], rec["by"]) != ruled:
                 rec.update(decision=ruled[0], reason=ruled[1], by=ruled[2], at=now)
-            rec.pop("review", None)
-            rec.pop("review_since", None)
-            rec.pop("asked", None)
+            for stale in ("review", "review_since", "asked", "was", "same_as", "sha256"):
+                rec.pop(stale, None)
         elif rec["by"] in ("owner", "rule", "gone"):
             # The rule that decided it is gone from the manifest, or the address is listed again.
             rec.update(decision="pending", reason="", by="", at=now, review="new", review_since=now)
@@ -252,6 +256,25 @@ def mark_gone(ledger: dict, url: str) -> None:
     rec = ledger["records"].get(canonical(url))
     if rec:
         rec.update(decision="ignore", reason="the address returned 404 or 410", by="gone", at=core.now_iso())
+
+
+def mark_copy(ledger: dict, url: str, kept: str, sha256: str) -> None:
+    """An included address holds the same text as the page `kept`: leave it out, and remember what
+    it matched, so that it is fetched again only when that page changes."""
+    rec = ledger["records"].get(canonical(url))
+    if rec:
+        rec.update(was=[rec["decision"], rec["reason"], rec["by"]], decision="ignore",
+                   reason=f"the same text as {kept}", by="copy", at=core.now_iso(), same_as=kept, sha256=sha256)
+
+
+def release_copies(ledger: dict, lab: core.Lab, pages: dict[str, str]) -> None:
+    """Bring back the copies whose kept page has changed or left the pack (`pages`: slug -> hash of
+    the lab's pages), so that the next fetch compares them again."""
+    for rec in ledger["records"].values():
+        if rec["lab"] == lab.id and rec["by"] == "copy" and pages.get(rec["same_as"]) != rec["sha256"]:
+            decision, reason, by = rec.pop("was")
+            rec.update(decision=decision, reason=reason, by=by, at=core.now_iso())
+            del rec["same_as"], rec["sha256"]
 
 
 def included_pages(ledger: dict, lab: core.Lab, manifest: core.Manifest) -> list[core.Page]:

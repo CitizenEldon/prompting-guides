@@ -3,7 +3,10 @@
 Nothing here rewrites text. A block is the text under one heading, or a part of it that the lab set
 apart: a tab, a per-model paragraph, a region shown for one client. `skip` lists the lines a
 reading file leaves out: frontmatter, confirmed boilerplate, and a code example repeated in other
-programming languages."""
+programming languages. The only thing removed inside a line is an empty anchor tag (`ANCHOR`).
+
+A block's units are its paragraphs and list items, each with the code block or callout attached to
+it, numbered from 1; its own heading is unit 0."""
 
 import re
 from dataclasses import dataclass, field
@@ -37,7 +40,17 @@ BOILERPLATE = [
     (re.compile(r"""^<a id=["'][^"']*["'](?: className=["'][^"']*["'])?\s*(?:/>|>\s*</a>)\s*$"""), "line"),
     (re.compile(r"^#{1,3} Was this helpful\?\s*$"), "rest"),
     (re.compile(r".*\bdata:[a-z]+/[\w.+-]+;base64,[A-Za-z0-9+/=]{200}"), "line"),  # an embedded media file
+    (re.compile(r"^\[Section titled “[^”]*”\]\(#[^)]*\)\s*$"), "line"),  # a heading's link to itself
+    (re.compile(r"""^\s*(?:<span id=["'][^"']*["']\s*/>\s*)+$"""), "line"),
 ]
+ANCHOR = re.compile(r"""\s*<span id=["'][^"']*["']\s*/>""")  # an empty anchor inside a heading or paragraph
+UNITS = 1  # the version of `units`: stored unit numbers are only valid for the version that made them
+HEADING = re.compile(r"^#{1,6}\s+\S")
+LIST_ITEM = re.compile(r"^(?:[-*+]|\d+[.)])\s+\S")
+FENCE = re.compile(r"^\s*(?:>\s?)*(`{3,}|~{3,})")
+CALLOUT_OPEN = re.compile(r"^<(Note|Tip|Warning|Info|Callout|Aside|Check|Danger|Caution)\b[^>]*>")
+TAG_CLOSE = re.compile(r"^\s*</[A-Za-z][\w.]*>\s*$")
+TAG_OPEN = re.compile(r"^\s*<[A-Z][\w.]*(?:\s[^>]*)?(?<!/)>\s*$")
 
 
 @dataclass
@@ -50,13 +63,18 @@ class Block:
     client: tuple[str, ...] = ()  # client variants named by the lab's markup, e.g. ("cli",)
     skip: list[tuple[int, int]] = field(default_factory=list)
 
-    def lines(self, page: list[str]) -> list[str]:
+    def lines(self, page: list[str]) -> list[tuple[int, str]]:
         """The block's lines without the skipped ones; (line number, text) pairs."""
-        return [(i, page[i]) for i in range(self.start, self.end)
+        return [(i, ANCHOR.sub("", page[i])) for i in range(self.start, self.end)
                 if not any(a <= i < b for a, b in self.skip)]
 
     def text(self, page: list[str]) -> str:
         return "\n".join(t for _, t in self.lines(page)).strip("\n")
+
+    def units(self, page: list[str]) -> list[str]:
+        """The block's text by unit: [0] is its heading ('' when it has none), the rest are its
+        paragraphs and list items in order, each with what is attached to it."""
+        return ["\n".join(unit).strip("\n") for unit in _units([t for _, t in self.lines(page)])]
 
 
 @dataclass
@@ -82,6 +100,70 @@ class _Variant:
     start: int
     end: int
     bare: bool = False  # a fence outside any tab container, set apart only by its bold label
+
+
+def _units(lines: list[str]) -> list[list[str]]:
+    """Group a block's lines into units. A unit starts at a paragraph, a table or a top-level list
+    item. What follows it and belongs to it stays with it: indented text, a code block, a quote or
+    a callout. Only whole lines move between units, so every unit is the lab's text."""
+    chunks: list[list[str]] = []  # runs of lines between blank lines outside code fences
+    fence, gap = "", True
+    for line in lines:
+        if fence:
+            chunks[-1].append(line)
+            if (m := FENCE.match(line)) and m.group(1).startswith(fence) and not line.strip().strip(">` ~"):
+                fence = ""
+            continue
+        if not line.strip():
+            gap = True
+            continue
+        if m := FENCE.match(line):
+            fence = m.group(1)
+        if gap or HEADING.match(line) or (chunks and HEADING.match(chunks[-1][-1]) and len(chunks[-1]) == 1):
+            chunks.append([line])
+        else:
+            chunks[-1].append(line)
+        gap = False
+    units: list[list[str]] = [[]]
+    opener: list[str] = []  # a wrapper tag on its own line goes with the unit after it
+    inside = ""  # a callout that spans blank lines stays with the unit before it
+
+    def attach(chunk: list[str]) -> None:
+        if len(units) > 1:
+            units[-1] += ["", *chunk]
+        else:
+            units.append(opener + chunk)
+            opener.clear()
+
+    for chunk in chunks:
+        first = chunk[0]
+        if inside:
+            attach(chunk)
+            if any(re.match(rf"^\s*</{inside}>", ln) for ln in chunk):
+                inside = ""
+        elif HEADING.match(first) and len(units) == 1 and not opener:
+            units[0] += chunk  # the block's own heading, with the heading it travels under
+        elif m := CALLOUT_OPEN.match(first.strip()):
+            attach(chunk)
+            if not any(re.match(rf"^\s*</{m.group(1)}>", ln) or ln.rstrip().endswith(f"</{m.group(1)}>") for ln in chunk):
+                inside = m.group(1)
+        elif FENCE.match(first) or first.startswith((">", " ", "\t")) or all(TAG_CLOSE.match(ln) for ln in chunk):
+            attach(chunk)
+        elif len(chunk) == 1 and TAG_OPEN.match(first):
+            opener.append(first)
+        else:
+            item: list[str] = []
+            for line in chunk:  # a tight list: each top-level item is a unit
+                if LIST_ITEM.match(line) and item:
+                    units.append(opener + item)
+                    opener.clear()
+                    item = []
+                item.append(line)
+            units.append(opener + item)
+            opener.clear()
+    if opener:
+        attach(opener[:])
+    return units
 
 
 def _fences(lines: list[str], first: int) -> list[_Fence]:
