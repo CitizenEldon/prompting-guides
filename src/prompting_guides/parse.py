@@ -130,10 +130,10 @@ def _units(lines: list[str]) -> list[list[str]]:
 
     def attach(chunk: list[str]) -> None:
         if len(units) > 1:
-            units[-1] += ["", *chunk]
+            units[-1] += ["", *opener, *chunk]
         else:
             units.append(opener + chunk)
-            opener.clear()
+        opener.clear()
 
     for chunk in chunks:
         first = chunk[0]
@@ -162,7 +162,9 @@ def _units(lines: list[str]) -> list[list[str]]:
             units.append(opener + item)
             opener.clear()
     if opener:
-        attach(opener[:])
+        tail = opener[:]
+        opener.clear()
+        attach(tail)
     return units
 
 
