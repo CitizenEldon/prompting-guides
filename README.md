@@ -4,7 +4,7 @@ Keeps verbatim offline copies of AI labs' official prompting guides and installs
 
 Adding a lab or page means one line in `manifest.toml`; pull requests are welcome.
 
-**What it covers (2026-12-05):** Anthropic, OpenAI, Google, xAI, Meta, Alibaba Qwen, Moonshot (Kimi), Z.ai (GLM), DeepSeek, MiniMax, Black Forest Labs (FLUX) and ElevenLabs. That's about 150 pages listed in the manifest, and with classification about 380 more that the labs' indexes and pages link to: general guides, model pages, reasoning-effort guidance, agent environments (Claude Code, Codex, Antigravity, Gemini CLI, Grok Build, Muse Code), chat apps, and image, video and audio prompting. Where a lab has no prompting guide, the index says so and lists its closest official pages.
+**What it covers (2026-12-07):** Anthropic, OpenAI, Google, xAI, Meta, Alibaba Qwen, Moonshot (Kimi), Z.ai (GLM), DeepSeek, MiniMax, Black Forest Labs (FLUX) and ElevenLabs. That's about 150 pages listed in the manifest, and with classification about 390 more that the labs' indexes and pages link to: general guides, model pages, reasoning-effort guidance, agent environments (Claude Code, Codex, Antigravity, Gemini CLI, Grok Build, Muse Code), chat apps, and image, video and audio prompting. Where a lab has no prompting guide, the index says so and lists its closest official pages.
 
 **Not included:**
 - Runway and Midjourney: their help centres block scripted downloads.
