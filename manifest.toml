@@ -85,7 +85,15 @@ effort = "high"
 frontier = "claude-opus-5-5"
 frontier_effort = "high"
 primary_add = []     # "lab/slug": pages to treat as primary guides beyond the rule (general and model guides)
-primary_remove = []  # "lab/slug": general or model pages that are not prompting guides
+# General or model pages that are not prompting guides: migration guides, "what's new" pages,
+# model-choice pages and a price list. They are labelled like any other page.
+primary_remove = [
+    "anthropic/choosing-a-model", "anthropic/migration-guide-opus-5-5", "anthropic/migration-guide-haiku-5-5",
+    "anthropic/migration-guide-fable-5-2", "openai/whats-new-gpt-6-2", "google/choosing-a-model",
+    "google/whats-new-gemini-4-carbon", "google/whats-new-gemini-4-neon", "google/whats-new-gemini-4-argon",
+    "google/whats-new-gemini-4-hydrogen", "google/whats-new-gemini-3.8", "meta/choose-a-model", "meta/models",
+    "zai/migrate-to-glm-new", "deepseek/pricing",
+]
 refusal_fallback = false  # the API's server-side fallback for the fast model (Haiku 5.5 has none); the frontier model always uses it
 chosen = "2026-12-07"
 reason = """

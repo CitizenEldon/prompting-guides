@@ -122,7 +122,7 @@ navigation, lists of links, and release history.
 
 Use lookup on its own, never with another value, and task likewise. Give message beside system, \
 instructions, tools or delegation only when the block would also change how a single typed request \
-is worded: it is not a value to add to every piece of advice. A block that holds advice on what to \
+is worded: it is not a value to add to every piece of advice. Advice on how to produce, test or revise a system prompt, an instruction file, a skill or a tool description, including by asking a model to draft it, takes that kind's value alone. A block that holds advice on what to \
 write in a prompt, or prompt text to copy, takes the use of that advice; when the rest of the block \
 is something else, also set part (below). A block of reference material that touches on prompting \
 only in passing, or only points to prompting advice elsewhere, is lookup. An example whose point is \
@@ -136,8 +136,10 @@ that isn't listed, write an id in the same style: the API id the page gives, or 
 name in lowercase with hyphens. A block about a model family or a range of versions gets every \
 listed id it covers. On a page about one model, every block is specific to that model unless the \
 block says otherwise; the page's title and address show this when its "Listed as" line doesn't. \
-A block that says it holds only for named models or versions ("not supported on ... and later", \
-"for GPT-5.6, prefer ...") is specific to those, on a general page too. On a page about a feature \
+A block that says it holds only for some models or versions is specific to the ones it holds \
+for, on a general page too: "for GPT-5.6, prefer ..." is specific to GPT-5.6, and a technique \
+marked "not supported on version 4.6 and later" is specific to the versions before 4.6, which get \
+ids in the same style even when none of them is listed. On a page about a feature \
 that only some models offer, such as a live or realtime voice API, blocks are specific to those \
 models. A block that only mentions a model as an example isn't specific to it. Give \
 earlier and retired models their ids too, so their passages stay out of the general file.
@@ -887,6 +889,9 @@ def _decide(job: Job, a: dict[int, dict], b: dict[int, dict], model: Model) -> t
         x, y = a[n], b[n]
         if same(x, y):
             settled[n] = x | {"part": x["part"] or y["part"], "by": f"{who} x2"}
+        elif not kept(x) and not kept(y):
+            # lookup against task: no reader gets the block either way, and the page list marks task.
+            settled[n] = (x if x["use"] == ["task"] else y) | {"by": f"{who} x2"}
         elif job.primary and kept(x) != kept(y):
             # A block leaves the reading files only if both runs leave it out.
             settled[n] = (x if kept(x) else y) | {"by": f"{who} x2, kept by one"}
