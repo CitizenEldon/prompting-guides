@@ -24,6 +24,10 @@ state, which also says where the rewriting program keeps its rules:
     [rewrite]
     core = "/path/to/rewrite_core.md"         # rules for rewriting a text message
     image_core = "/path/to/rewrite_image.md"  # rules for rewriting an image prompt
+    rules_version = 1                         # change it to judge every passage again
+
+Editing the rules files leaves stored judgements in place: only new and changed passages are
+judged, under the rules as they then stand.
 
 Without a key the step is skipped: candidates stay pending and new text stays unlabelled."""
 
@@ -489,9 +493,12 @@ def rewrite_cores() -> dict[str, str]:
     return out
 
 
-def rewrite_policy(core_text: str) -> str:
-    """The version of the rewriting judgements: the question and the rules they were judged by."""
-    return hashlib.sha256(json.dumps([REWRITE_PROMPT, core_text, parse.UNITS]).encode()).hexdigest()[:12]
+def rewrite_policy() -> str:
+    """The version of the rewriting judgements: the question, and `rules_version` in `settings.toml`,
+    which the owner changes after a rule change that alters what a rewrite may do. An edit to the
+    rules files alone leaves stored judgements standing."""
+    version = _settings().get("rewrite", {}).get("rules_version", 1)
+    return hashlib.sha256(json.dumps([REWRITE_PROMPT, version, parse.UNITS]).encode()).hexdigest()[:12]
 
 
 # --- stored answers -------------------------------------------------------------------------------
@@ -1131,9 +1138,9 @@ class RewriteJob:
 
 def rewrite_jobs(pack: Path, manifest: core.Manifest, only: list[str] | None = None) -> list[RewriteJob]:
     """What still has to be judged: the units of blocks that word a request (use message, text) or
-    an image prompt, and that hold no judgement under today's rules. Text that several pages of a
+    an image prompt, and that hold no judgement of today's version. Text that several pages of a
     lab share is judged on the first of them."""
-    cores = rewrite_cores()
+    cores, pol = rewrite_cores(), rewrite_policy()
     jobs = []
     known: dict[str, dict[str, dict]] = {}
     seen: set[tuple[str, str]] = set()
@@ -1146,7 +1153,6 @@ def rewrite_jobs(pack: Path, manifest: core.Manifest, only: list[str] | None = N
         parsed = parse.parse((pack / row["file"]).read_text(), parse.model_names(manifest, lab))
         hashes = block_hashes(row, parsed, manifest)
         for modality, core_text in cores.items():
-            pol = rewrite_policy(core_text)
             units: dict[tuple[int, int], str] = {}
             labels: dict[str, dict] = {}
             out = [f"Lab: {next(x.name for x in manifest.labs if x.id == lab)}", f"Page: {row['title']}", ""]

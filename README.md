@@ -81,7 +81,10 @@ key_command = ["your-secret-tool", "read", "anthropic-api-key"]
 [rewrite]                                  # optional: build views/rewrite/ for a rewriting program
 core = "/path/to/its/rewrite-rules.md"     # its rules for text prompts
 image_core = "/path/to/its/image-rules.md" # and for image prompts
+rules_version = 1                          # change it to judge every paragraph again
 ```
+
+Editing the rules files leaves stored judgements in place; new and changed paragraphs are judged under the rules as they then stand.
 
 The key is read into memory for each run and stored nowhere. Each request's token use is appended to `classification-usage.jsonl` in the same folder. Without a key, undecided candidates stay out of the pack, labels that are already stored stay in use, and unlabelled pages the manifest lists appear whole in the reading files.
 
