@@ -51,6 +51,7 @@ routed = true  # Auto picks "Hydrogen or a fast, lightweight model": no model fi
 '/(enterprise|admin|organization|oauth-apps|wif-providers|workload-identity-federation|account-and-billing|x-subscription|terraform|user-profiles|user_profiles)(/|\.md|$)' = "account or organisation administration"
 '/developers/sdk/|/cli-sdks-libraries/|/api/docs/libraries' = "SDK or library reference"
 '^https://aistudio\.google\.com/(prompts|apikey|app|live)(/|$)' = "a link into an app, not a page"
+'^https://aistudio\.google\.com/learn(/index)?(\.md)?$' = "a section's list of its pages"
 
 # Sections a lab serves only through JavaScript and publishes as JSON: the file that lists the
 # pages, the address a reader opens, and the file that holds one page's content blocks.

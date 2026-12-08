@@ -215,9 +215,10 @@ def get_page(fetcher: Fetcher, url: str, saved: dict | None = None) -> Response:
     file and returned as Markdown under the address a reader would open."""
     for spec in fetcher.json_pages.values():
         prefix = spec["address"].split("{slug}")[0]
-        if not (url + "/").startswith(prefix):
+        address = re.split(r"[?#]", url)[0].rstrip("/").removesuffix(".md") + "/"
+        if not address.startswith(prefix):
             continue
-        slug = re.split(r"[?#]", (url + "/")[len(prefix):])[0].strip("/").removesuffix(".md") or "index"
+        slug = address[len(prefix):].strip("/") or "index"  # the section's own front page
         listing = fetcher.resource(spec["index"])
         entry = json.loads(listing.text).get("pages", {}).get(slug) if listing.status == 200 else None
         if listing.status != 200:
