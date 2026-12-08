@@ -107,6 +107,10 @@ Two runs of any model, Claude Fable 5.2 included, give about one block in five a
 [classification.override]
 "deepseek/tool-calls@8e21951b2388" = { use = ["tools"] }  # deferred tool loading; one line on tool descriptions
 "deepseek/chat-prefix-completion@59a48d3f14f0" = { use = ["lookup"] }  # an API code sample
+# Google heads this advice "Gemini 3" and has published no successor; it is read for Gemini 4 too.
+"google/prompting-strategies@1687f0e6722a" = { models = ["gemini-3-flash-preview", "gemini-3-pro-preview", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"] }  # Core prompting principles
+"google/prompting-strategies@946e8cfac79e" = { models = ["gemini-3-flash-preview", "gemini-3-pro-preview", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"] }  # Structured prompting examples
+"google/prompting-strategies@a3dec14df1d4" = { models = ["gemini-3-flash-preview", "gemini-3-pro-preview", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"] }  # Example template combining best practices
 
 # --- Anthropic ---------------------------------------------------------------------------------
 [[lab]]

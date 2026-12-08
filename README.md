@@ -24,7 +24,7 @@ Adding a lab or page means one line in `manifest.toml`; pull requests are welcom
 - **Reading files** are rendered from the pages and the stored labels, without a model. Each is a list of passages copied word for word, each under its page's title and address:
   - `views/skill/<lab>/general.md`, `models/<model>.md` and `environments/<environment>.md`: what to read before writing any prompt for that lab, model and environment. A model's file opens with the model's own guide and also holds the media guidance that names the model. An environment's file belongs to the lab that runs it, whatever model is used there.
   - `views/skill/<lab>/system-prompts.md`, `instruction-files.md`, `tool-descriptions.md`, `delegation.md`, `effort.md` and `media/<modality>.md`: what applies only to that kind of prompt.
-  - `views/rewrite/<lab>/...`: the same general, model and environment files for a program that rewrites a typed request, holding only the paragraphs that license an edit to one. They exist when `settings.toml` names that program's rules (below); two judgements must agree before a paragraph is kept.
+  - `views/rewrite/<lab>/...`: the same general, model and environment files for a program that rewrites a typed request, holding only the paragraphs that license an edit to one. They exist when `settings.toml` names that program's rules (below); each paragraph is judged twice and kept when either judgement names an edit it licenses.
   - `views/effort.md`: each model's effort levels, default and starting level, per environment, with links to the passages that state them.
   - `views/index.json`: the list of files, for programs.
 

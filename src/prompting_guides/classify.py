@@ -1205,7 +1205,7 @@ def rewrite_answers(job: RewriteJob, data: dict) -> dict[tuple[int, int], str]:
 
 def rewrite_store(pack: Path, jobs: list[RewriteJob], answers: list[dict[str, dict]], by: str) -> None:
     """Store the judgements of several judges (`answers`: one dict per judge, job id ->
-    `rewrite_answers`). A unit is kept only when every judge names an edit for it. The edits
+    `rewrite_answers`). A unit is kept when any judge names an edit for it. The edits
     themselves are a judge's words, so they go to a log beside the watcher state, not into the pack."""
     with (core.STATE.parent / "rewrite-edits.jsonl").open("a") as log_file:
         for job in jobs:
@@ -1214,7 +1214,7 @@ def rewrite_store(pack: Path, jobs: list[RewriteJob], answers: list[dict[str, di
             keep: dict[str, set[int]] = {h: set() for h in job.units.values()}
             for (n, u), h in job.units.items():
                 edits = [judge[job.id][(n, u)] for judge in answers]
-                if all(edits):
+                if any(edits):
                     keep[h].add(u)
                 log_file.write(json.dumps({"at": core.now_iso(), "page": job.name, "modality": job.modality, "hash": h,
                                            "block": n, "unit": u, "by": by, "edits": edits}, ensure_ascii=False) + "\n")
@@ -1229,7 +1229,7 @@ def rewrite_store(pack: Path, jobs: list[RewriteJob], answers: list[dict[str, di
 def rewrite_changed(pack: Path, manifest: core.Manifest, model: Model, only: list[str] | None = None,
                     batch: bool = False) -> int:
     """Judge every unit that has no judgement under today's rules: the frontier model answers
-    twice, and a unit is kept when both answers name an edit. Returns the number of pages judged."""
+    twice, and a unit is kept when either answer names an edit. Returns the number of pages judged."""
     jobs = rewrite_jobs(pack, manifest, only)
     by_id = {f"{j.id} {run}": j for j in jobs for run in ("a", "b")}
     got = _checked(model, [Ask(key, j.system, j.user, REWRITE_SCHEMA, f"{j.id} rewrite {key[-1]}", frontier=True)
