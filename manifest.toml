@@ -52,6 +52,13 @@ routed = true  # Auto picks "Hydrogen or a fast, lightweight model": no model fi
 '/developers/sdk/|/cli-sdks-libraries/|/api/docs/libraries' = "SDK or library reference"
 '^https://aistudio\.google\.com/(prompts|apikey|app|live)(/|$)' = "a link into an app, not a page"
 
+# Sections a lab serves only through JavaScript and publishes as JSON: the file that lists the
+# pages, the address a reader opens, and the file that holds one page's content blocks.
+[discovery.json_pages.google]
+index = "https://www.gstatic.com/aistudio-static/editorial/pages/_manifest.json"
+address = "https://aistudio.google.com/learn/{slug}"
+content = "https://www.gstatic.com/aistudio-static/editorial/pages/{id}.json"
+
 # Official places outside a lab's documentation hosts, such as the skills its guides link to.
 [discovery.official]
 openai = ['^https://github\.com/openai/skills(/|$)']
@@ -107,7 +114,7 @@ Two runs of any model, Claude Fable 5.2 included, give about one block in five a
 [classification.override]
 "deepseek/tool-calls@8e21951b2388" = { use = ["tools"] }  # deferred tool loading; one line on tool descriptions
 "deepseek/chat-prefix-completion@59a48d3f14f0" = { use = ["lookup"] }  # an API code sample
-# Google heads this advice "Gemini 3" and has published no successor; it is read for Gemini 4 too.
+# Google heads this advice "Gemini 3" and gives no general principles for Gemini 4; it is read for Gemini 4 too.
 "google/prompting-strategies@1687f0e6722a" = { models = ["gemini-3-flash-preview", "gemini-3-pro-preview", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"] }  # Core prompting principles
 "google/prompting-strategies@946e8cfac79e" = { models = ["gemini-3-flash-preview", "gemini-3-pro-preview", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"] }  # Structured prompting examples
 "google/prompting-strategies@a3dec14df1d4" = { models = ["gemini-3-flash-preview", "gemini-3-pro-preview", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"] }  # Example template combining best practices
@@ -443,7 +450,7 @@ name = "ElevenLabs (speech, music, voice agents)"
 signals = ["https://elevenlabs.io/docs/overview/models.md"]
 indexes = ["https://elevenlabs.io/docs/llms.txt"]
 discover = ['/capabilities/[a-z-]+/best-practices\.md$', '/best-practices/prompting-guide\.md$']
-ignore = ['/api-reference/', '/help-center/', '/changelog/', '/reception-ai/']
+ignore = ['/api-reference/', '/help-center/', '/changelog/', '/reception-ai/', '^https://elevenlabs\.io/(?!docs/)']  # its guidance is under /docs/; the rest is the marketing site
 discover_kind = "audio"
 pages = [
   { slug = "tts-best-practices", title = "Text to speech best practices", url = "https://elevenlabs.io/docs/overview/capabilities/text-to-speech/best-practices.md", kind = "audio" },

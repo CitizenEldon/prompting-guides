@@ -4,6 +4,7 @@ about each one.
 The ledger (`ledger.json` in the pack) holds addresses, titles and decisions, never page text."""
 
 import hashlib
+import html
 import json
 import logging
 import re
@@ -19,6 +20,7 @@ log = logging.getLogger("prompting_guides")
 INDEX_DEPTH = 3  # an index may list section indexes (ElevenLabs nests them)
 ENTRY = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)(?::[ \t]*(.*))?")
 SITEMAP_LOC = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>")
+FEED_ITEM = re.compile(r"<item\b.*?</item>", re.S)
 HREF = re.compile(r"""\]\(\s*<?([^)\s>]+)|\bhref=["']([^"']+)["']""")
 MAX_REFERRERS = 20
 
@@ -45,9 +47,17 @@ def _is_index(url: str) -> bool:
     return urlsplit(url).path.endswith(("/llms.txt", ".xml"))
 
 
+def feed_entries(xml: str) -> list[tuple[str, str, str]]:
+    """(title, link, description) of each item of an RSS feed."""
+    def part(item: str, tag: str) -> str:
+        m = re.search(rf"<{tag}\b[^>]*>(.*?)</{tag}>", item, re.S)
+        return html.unescape(re.sub(r"<!\[CDATA\[(.*?)\]\]>", r"\1", m.group(1), flags=re.S)).strip() if m else ""
+    return [(part(i, "title"), part(i, "link"), part(i, "description")) for i in FEED_ITEM.findall(xml) if part(i, "link")]
+
+
 def index_entries(lab: core.Lab, fetcher: Fetcher) -> tuple[list[tuple[str, str, str, str]], set[str], list[str]]:
     """(title, absolute URL, description, index) for every entry of the lab's indexes (llms.txt
-    files and sitemaps) and of the section indexes they list.
+    files, sitemaps and feeds) and of the section indexes they list.
 
     Also returns the indexes that were read and the ones that weren't. An index that fails, or
     comes back without a single entry, says nothing about its pages: they are unknown, not delisted."""
@@ -67,7 +77,7 @@ def index_entries(lab: core.Lab, fetcher: Fetcher) -> tuple[list[tuple[str, str,
             continue
         found = []
         if status == 200 and index.endswith(".xml"):
-            found = [("", loc, "") for loc in SITEMAP_LOC.findall(resp.text)]
+            found = [("", loc, "") for loc in SITEMAP_LOC.findall(resp.text)] or feed_entries(resp.text)
         elif status == 200:
             found = ENTRY.findall(resp.text)
         if not found:
@@ -102,10 +112,21 @@ def official_hosts(lab: core.Lab, manifest: core.Manifest) -> set[str]:
 def candidates(lab: core.Lab, manifest: core.Manifest, pack: Path, pages: list[dict],
                fetcher: Fetcher) -> tuple[dict[str, Candidate], set[str], list[str]]:
     """Every address the lab's indexes list, plus every link to an official address from the pages
-    already in the pack (`pages`: their index.json rows). Keyed by canonical address.
+    already in the pack (`pages`: their index.json rows). Keyed by canonical address. A section the
+    lab publishes as JSON (`[discovery.json_pages]`, see core.get_page) is listed from its own file.
 
     Also returns the indexes that were read and the ones that weren't."""
     entries, read, unread = index_entries(lab, fetcher)
+    if spec := manifest.discovery.get("json_pages", {}).get(lab.id):
+        try:
+            listed = json.loads(fetcher.resource(spec["index"]).text)["pages"]
+        except Exception as exc:  # noqa: BLE001 - unread: its pages are unknown, not delisted
+            log.warning("index %s: %s", spec["index"], exc)
+            unread.append(spec["index"])
+        else:
+            read.add(spec["index"])
+            entries += [(page.get("title", ""), spec["address"].format(slug=slug), page.get("description", ""),
+                         spec["index"]) for slug, page in listed.items()]
     hosts = official_hosts(lab, manifest)
     also = manifest.discovery.get("official", {}).get(lab.id, [])  # e.g. the lab's skills repository
 

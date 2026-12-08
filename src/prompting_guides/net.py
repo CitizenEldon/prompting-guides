@@ -94,6 +94,7 @@ class Fetcher:
         state = state if state is not None else {}
         self.resources: dict = state.setdefault("resources", {})
         self.cache_dir = cache_dir
+        self.json_pages: dict = {}  # the manifest's [discovery.json_pages], set by core.refresh
         self._seen: dict[str, tuple[Response, str]] = {}
         self._lock = threading.Lock()
 

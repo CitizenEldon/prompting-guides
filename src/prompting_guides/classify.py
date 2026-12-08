@@ -864,9 +864,10 @@ def jobs_for(pack: Path, manifest: core.Manifest, rows: list[dict], seed: bool =
     for lab in {r["lab"] for r in rows}:
         known = lab_labels(pack / "classifications" / lab, manifest, pol)
         if seed:
-            # No model to ask: any label the pack or the install holds for the same text stands.
-            known = (lab_labels(pack / "classifications" / lab, manifest)
-                     | lab_labels(SEED / "classifications" / lab, manifest) | known)
+            # No model to ask: any label the pack or the install holds for the same text stands,
+            # and the install's wins, because a newer install brings newer answers.
+            known = (lab_labels(pack / "classifications" / lab, manifest) | known
+                     | lab_labels(SEED / "classifications" / lab, manifest))
         claimed: set[str] = set()
         mine = [r for r in rows if r["lab"] == lab]
         mine.sort(key=lambda r: ((r["lab"], r["slug"]) not in primary, order.get((r["lab"], r["slug"]), len(order)), r["slug"]))
@@ -1047,7 +1048,8 @@ def classify_changed(pack: Path, manifest: core.Manifest, model: Model | None, o
     try this time (they failed recently). `batch`: use the Batches API (default: when many pages
     need labels).
 
-    Without a model, labels that came with the install are used where the hashes match.
+    Without a model, labels that came with the install are used where the hashes match, also in
+    place of the labels an earlier install brought.
     Returns a report row per page that needed something: classified or unclassified."""
     index = core.read_index(pack)
     rows = [r for r in index.get("pages", []) if not r.get("stale") and r.get("sha256")]
@@ -1068,7 +1070,7 @@ def classify_changed(pack: Path, manifest: core.Manifest, model: Model | None, o
     todo = [j for j in chosen if due(j)]
     report: list[dict] = []
     if not model:
-        for j in todo:
+        for j in chosen:
             src = stored(SEED, j.row) or j.old
             facts = [f for f in src.get("effort", []) if f["block"] in j.hashes]
             if j.labels != j.old.get("labels") or facts != j.old.get("effort"):
@@ -1257,7 +1259,7 @@ def _decision_schema(choices: list[str]) -> dict:
 
 def _outline(cand: discovery.Candidate, fetcher) -> str:
     """Headings and opening text of a page, for a decision its title couldn't settle."""
-    resp = fetcher.page(cand.url)
+    resp = core.get_page(fetcher, cand.url)
     if resp.status in (404, 410):
         raise core.Gone(f"HTTP {resp.status}")
     if resp.status != 200:

@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from .net import USER_AGENT, Fetcher, validators  # noqa: F401 - USER_AGENT is used by embedding apps
+from .net import USER_AGENT, Fetcher, Response, validators  # noqa: F401 - USER_AGENT is used by embedding apps
 
 log = logging.getLogger("prompting_guides")
 
@@ -149,6 +149,88 @@ class Gone(Exception):
     """The page no longer exists (404/410)."""
 
 
+# A section a lab serves only through JavaScript can still be read where the lab publishes its
+# text as JSON: one listing of the pages, and one file of content blocks per page. The manifest
+# names the three addresses per lab under [discovery.json_pages] (Google AI Studio's Learn pages).
+JSON_HEADINGS = ("sectionLabel", "headline", "sectionTitle", "header", "title", "heading", "stepLabel", "question")
+JSON_CODE = ("code", "codeSnippet", "promptText", "quote")
+JSON_SKIP = re.compile(r"^_|(Url|Src|Color|Icon|Style|Size|Layout|Theme|Variant|Position|Initials|CtaText)$|^(type|variant|"
+                       r"layout|icon|src|url|id|width|key|slotKey|mediaType|mimeType|objectFit|language|calloutType|"
+                       r"headingLevel|zone|html|xHandle|initials|bundledSlug|placeholder|playText|remixText|ctaText|"
+                       r"viewAllText|linkText|name|role|author|authorName|authorRole|publishDate|lastUpdated|readTime|"
+                       r"buildTime|difficulty|videoId)$")
+
+
+def json_to_md(doc: dict) -> str:
+    """The text of a page published as JSON content blocks, in order and unreworded: headings,
+    paragraphs (their HTML as Markdown), tables, and code and example prompts in fences."""
+    from markdownify import markdownify
+
+    def prose(value: str) -> str:
+        return markdownify(value, heading_style="ATX").strip() if "<" in value else value.strip()
+
+    def table(columns: list, rows: list) -> str:
+        ids = [c.get("id", c.get("label")) if isinstance(c, dict) else c for c in columns]
+        labels = [c.get("label", "") if isinstance(c, dict) else c for c in columns]
+        cells = [[r.get("cells", r).get(i, "") for i in ids] if isinstance(r, dict) else r for r in rows]
+        line = lambda row: "| " + " | ".join(prose(str(c)).replace("\n", " ").replace("|", "\\|") for c in row) + " |"
+        return "\n".join([line(labels), "|" + " --- |" * len(ids)] + [line(row) for row in cells])
+
+    def rank(node: dict, key: str) -> int:  # a block's headings come first, its nested blocks last
+        return 0 if key in JSON_HEADINGS else 2 if isinstance(node[key], (list, dict)) else 1
+
+    def walk(node, out: list[str]) -> None:
+        if isinstance(node, list):
+            for item in node:
+                walk(item, out)
+        elif isinstance(node, dict):
+            tabular = isinstance(node.get("columns"), list) and isinstance(node.get("rows"), list)
+            keys = [k for k in node if not JSON_SKIP.search(k) and not (tabular and k == "columns")]
+            for k in sorted(keys, key=lambda k: rank(node, k)):
+                value = node[k]
+                if tabular and k == "rows":
+                    out.append(table(node["columns"], value))
+                elif not isinstance(value, str):
+                    walk(value, out)
+                elif not value.strip():
+                    continue
+                elif k in JSON_HEADINGS:
+                    deeper = node.get("headingLevel") == "h3" or node.get("headingStyle") == "subhead"
+                    marks = "#" if k == "headline" else "###" if deeper else "##"
+                    out.append(f"{marks} " + prose(value).replace("\n", " "))
+                elif k in JSON_CODE:
+                    fence = "````" if "```" in value else "```"
+                    language = node.get("language", "text") if k == "code" else "text"
+                    out.append(f"{fence}{language}\n{value.strip()}\n{fence}")
+                else:
+                    out.append(prose(value))
+
+    out: list[str] = []
+    walk(doc.get("modules", []), out)
+    return "\n\n".join(out).strip() + "\n"
+
+
+def get_page(fetcher: Fetcher, url: str, saved: dict | None = None) -> Response:
+    """`fetcher.page`, except that a page of a JSON-published section is read from the lab's JSON
+    file and returned as Markdown under the address a reader would open."""
+    for spec in fetcher.json_pages.values():
+        prefix = spec["address"].split("{slug}")[0]
+        if not (url + "/").startswith(prefix):
+            continue
+        slug = re.split(r"[?#]", (url + "/")[len(prefix):])[0].strip("/").removesuffix(".md") or "index"
+        listing = fetcher.resource(spec["index"])
+        entry = json.loads(listing.text).get("pages", {}).get(slug) if listing.status == 200 else None
+        if listing.status != 200:
+            return Response(listing.status)
+        if not entry:
+            return Response(404)
+        resp = fetcher.page(spec["content"].format(id=entry["contentId"]), saved)
+        if resp.status != 200:
+            return resp
+        return Response(200, json_to_md(json.loads(resp.text)).encode(), resp.headers | {"content-type": "text/markdown"})
+    return fetcher.page(url, saved)
+
+
 NOT_THE_PAGE = re.compile(r"^\s*(?:#+\s*)?(sign in|log in|access denied|just a moment|attention required|page not found|"
                           r"too many requests|service unavailable|(error|404|403)\s*$)", re.I)
 HEADING_LINE = re.compile(r"^#{1,6}\s+\S")
@@ -192,7 +274,7 @@ def fetch_page(page: Page, fetcher: Fetcher, saved: dict | None = None, previous
     """Return (markdown, content type, response) for one page, verbatim; None when the saved copy,
     whose validators are in `saved`, is current (HTTP 304). `previous` is the last good copy: a
     response that looks broken beside it is an error, so the caller keeps that copy."""
-    resp = fetcher.page(page.url, saved)
+    resp = get_page(fetcher, page.url, saved)
     if resp.status == 304:
         return None
     if resp.status in (404, 410):
@@ -214,17 +296,18 @@ def fetch_page(page: Page, fetcher: Fetcher, saved: dict | None = None, previous
 
 # --- discovery --------------------------------------------------------------------------------
 
-# Text that changes between fetches without the guidance changing: relative timestamps, and image
-# addresses (help.openai.com serves a different image variant on each request). It stays in the
-# saved file; it is only left out when deciding whether a page changed.
+# Text that changes between fetches without the guidance changing: relative timestamps, image
+# addresses (help.openai.com serves a different image variant on each request) and tab anchors.
+# It stays in the saved file; it is only left out when deciding whether a page changed.
 VOLATILE = re.compile(r"^\s*(Updated|Last updated):?\s.*\b(ago|yesterday|today|just now|last (week|month|year))\b.*$",
                       re.I | re.M)
 IMAGE_URL = re.compile(r"(!\[[^\]]*\]\()[^)\s]+(\))")
+TAB_ANCHOR = re.compile(r"\(#tab-panel-\d+\)")  # renumbered whenever antigravity.google is rebuilt
 GENERIC_SLUGS = {"migration-guide", "prompting", "overview", "index", "best-practices", "readme"}
 
 
 def content_hash(text: str) -> str:
-    return hashlib.sha256(VOLATILE.sub("", IMAGE_URL.sub(r"\1\2", text)).encode()).hexdigest()
+    return hashlib.sha256(VOLATILE.sub("", TAB_ANCHOR.sub("()", IMAGE_URL.sub(r"\1\2", text))).encode()).hexdigest()
 
 
 def slug_from_url(url: str) -> str:
@@ -303,6 +386,7 @@ def refresh(labs: list[str] | dict[str, str] | None = None, pack: Path = PACK, m
 
     manifest = manifest or load_manifest()
     fetcher = fetcher or Fetcher()
+    fetcher.json_pages = manifest.discovery.get("json_pages", {})
     if labs is None:
         labs = [lab.id for lab in manifest.labs]
     modes = labs if isinstance(labs, dict) else dict.fromkeys(labs, "all")
