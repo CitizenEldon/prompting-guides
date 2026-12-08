@@ -656,6 +656,16 @@ def watch(pack: Path = PACK, force_full: bool = False, manifest: Manifest | None
             classify.seed_decisions(pack)
         decide = classify.decider(manifest, model, fetcher) if model else None
         report = refresh(modes, pack, manifest, progress=progress, fetcher=fetcher, decide=decide)
+        # Without a model, a decision that came with the tool takes effect only once a page in the
+        # pack links to its address: follow the links of the pages just fetched until none is new.
+        latest = report
+        for _ in range(10):
+            grew = {r["lab"]: "new" for r in latest if r["status"] == "new"}
+            if model or not grew:
+                break
+            classify.seed_decisions(pack)
+            latest = refresh(grew, pack, manifest, progress=progress, fetcher=fetcher)
+            report += latest
         if full:
             state["last_full"] = now_iso()
     # A page the model couldn't sort is tried again a day later, not on every pass.
