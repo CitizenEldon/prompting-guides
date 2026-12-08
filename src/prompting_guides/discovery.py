@@ -224,7 +224,9 @@ def update(ledger: dict, lab: core.Lab, manifest: core.Manifest, found: dict[str
         if rec["by"] == "copy" and not (ruled and ruled[2] == "owner"):
             pass  # the same text as another page of the pack: `release_copies` says when to look again
         elif rec["by"] == "gone" and not (changed or newly_linked) and not (ruled and ruled[2] == "owner"):
-            pass  # its address stopped answering and nothing about its listing has changed
+            # Its address stopped answering and nothing about its listing has changed: it is decided.
+            for stale in ("review", "review_since", "asked"):
+                rec.pop(stale, None)
         elif ruled:
             if (rec["decision"], rec["reason"], rec["by"]) != ruled:
                 rec.update(decision=ruled[0], reason=ruled[1], by=ruled[2], at=now)
@@ -256,6 +258,8 @@ def mark_gone(ledger: dict, url: str) -> None:
     rec = ledger["records"].get(canonical(url))
     if rec:
         rec.update(decision="ignore", reason="the address returned 404 or 410", by="gone", at=core.now_iso())
+        for key in ("review", "review_since", "asked"):
+            rec.pop(key, None)
 
 
 def mark_copy(ledger: dict, url: str, kept: str, sha256: str) -> None:
