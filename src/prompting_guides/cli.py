@@ -8,7 +8,18 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import core
+from . import (
+    classify,
+    client,
+    core,
+    discovery,
+    labels,
+    parse,
+    render,
+    rewrite,
+    targets,
+    watcher,
+)
 
 LABEL = "local.prompting-guides.watch"
 PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
@@ -21,16 +32,15 @@ def _print(obj) -> None:
 
 
 def cmd_fetch(args) -> None:
-    from . import classify, render
-
-    state = core.load_state()
-    manifest, fetcher = core.load_manifest(), core.fetcher_for(state)
-    model = None if args.no_model else classify.model_for(manifest)
-    decide = classify.decider(manifest, model, fetcher) if model else None
-    report = core.refresh(args.lab or None, core.PACK, manifest, fetcher=fetcher, decide=decide)
+    """Download and render. New text gets its labels from `classify` or the next `watch`."""
+    state, manifest = core.load_state(), core.load_manifest()
+    fetcher = watcher.fetcher_for(state, manifest)
+    model = None if args.no_model else client.connect(manifest)
+    decide = discovery.decider(manifest, model, fetcher) if model else None
+    report = watcher.refresh(args.lab or None, core.PACK, manifest, fetcher=fetcher, decide=decide)
     core.save_state(state)
     render.render(core.PACK, manifest)
-    summary = core.commit(core.PACK, report)
+    summary = watcher.commit(core.PACK, report)
     for row in report:
         if args.verbose or row["status"] != "unchanged":
             print(f"{row['status']:10} {row['lab']}/{row['slug']}  {row.get('error', '')}")
@@ -40,23 +50,24 @@ def cmd_fetch(args) -> None:
 
 
 def cmd_classify(args) -> None:
-    from . import classify
-
     manifest = core.load_manifest()
-    model = classify.model_for(manifest)
+    model = client.connect(manifest)
     if not model:
-        sys.exit("no classification key: see the settings.toml note in classify.py")
-    report = classify.classify_changed(
-        core.PACK, manifest, model, args.what or None, batch=True if args.batch else None, rewrite=not args.no_rewrite,
-        progress=lambda n, total, row: print(f"{n}/{total} {row['status']:12} {row['lab']}/{row['slug']}  {row.get('error', '')}", flush=True))
+        sys.exit("no classification key: see Install in README.md")
+    only, batch = args.what or None, True if args.batch else None
+
+    def progress(n: int, total: int, row: dict) -> None:
+        print(f"{n}/{total} {row['status']:12} {row['lab']}/{row['slug']}  {row.get('error', '')}", flush=True)
+
+    report = classify.classify_changed(core.PACK, manifest, model, only, progress=progress, batch=batch)
+    if not args.no_rewrite:
+        rewrite.judge(core.PACK, manifest, model, only, batch)
     print(json.dumps(model.usage))
     if any(r["status"] != "classified" for r in report):
         sys.exit(1)
 
 
 def cmd_render(_args) -> None:
-    from . import render
-
     view = render.render(core.PACK, core.load_manifest())
     for lab_id, lab in view["labs"].items():
         print(f"{lab_id:<11} {len(lab['files']):>3} files  {lab['coverage']}")
@@ -67,32 +78,37 @@ def cmd_render(_args) -> None:
 def cmd_blocks(args) -> None:
     """A page's blocks as the labels see them. The hash is what `[classification.override]` names:
     "lab/slug@<hash>" = { use = [...], models = [...], environments = [...], modality = "..." }."""
-    from . import classify, parse
-
     manifest = core.load_manifest()
     lab, _, slug = args.page.partition("/")
     row = next((r for r in core.read_index(core.PACK)["pages"] if (r["lab"], r["slug"]) == (lab, slug)), None)
     if not row:
         sys.exit(f"no page {args.page} in the pack")
     parsed = parse.parse((core.PACK / row["file"]).read_text(), parse.model_names(manifest, lab))
-    labels = classify.lab_labels(core.PACK / "classifications" / lab, manifest)
-    for b, h in zip(parsed.blocks, classify.block_hashes(row, parsed, manifest), strict=True):
-        label = labels.get(h)
-        ruling = classify.override_for(manifest, args.page, h)
-        shown = "no label" if not label else (
-            f"{','.join((label | ruling)['use'])}  models={','.join((label | ruling)['models']) or '-'}  "
-            f"environments={','.join((label | ruling)['environments']) or '-'}  {(label | ruling)['modality']}"
-            + (f"  units={label['units']}" if label.get("units") else "")
-            + (f"  rewrite={label['rw']['keep']}" if "rw" in label else "")
-            + (f"  [{label['by']}]" if label.get("by") else "") + ("  [owner's ruling]" if ruling else ""))
-        print(f"{h[:12]}  {b.n:>3}  {(' > '.join(b.path) or '(top)')[:70]}{' | ' + b.label if b.label else ''}\n{'':17}{shown}")
+    known = labels.lab_labels(core.PACK / "classifications" / lab, manifest)
+    for b, h in zip(parsed.blocks, labels.block_hashes(row, parsed, manifest), strict=True):
+        label = known.get(h)
+        ruling = labels.override_for(manifest, args.page, h)
+        shown = (
+            "no label"
+            if not label
+            else (
+                f"{','.join((label | ruling)['use'])}  models={','.join((label | ruling)['models']) or '-'}  "
+                f"environments={','.join((label | ruling)['environments']) or '-'}  {(label | ruling)['modality']}"
+                + (f"  units={label['units']}" if label.get("units") else "")
+                + (f"  rewrite={label['rw']['keep']}" if "rw" in label else "")
+                + (f"  [{label['by']}]" if label.get("by") else "")
+                + ("  [owner's ruling]" if ruling else "")
+            )
+        )
+        print(
+            f"{h[:12]}  {b.n:>3}  {(' > '.join(b.path) or '(top)')[:70]}{' | ' + b.label if b.label else ''}\n{'':17}{shown}"
+        )
 
 
 def cmd_target(args) -> None:
-    from . import targets
-
-    found = targets.resolve(targets.read_views(core.PACK), args.model or "", args.lab or "", args.env or "",
-                            args.kind or "")
+    found = targets.resolve(
+        targets.read_views(core.PACK), args.model or "", args.lab or "", args.env or "", args.kind or ""
+    )
     for f in found["files"]:
         print(f"{f['passages']:>4} passages  ~{max(1, round(f['chars'] / 4000)):>3}k tokens  {'  '.join(f['paths'])}")
     for rel in found["missing"]:
@@ -101,7 +117,7 @@ def cmd_target(args) -> None:
 
 
 def cmd_watch(args) -> None:
-    _print(core.watch(core.PACK, force_full=args.full, use_model=not args.no_model))
+    _print(watcher.watch(core.PACK, force_full=args.full, use_model=not args.no_model))
 
 
 def cmd_status(_args) -> None:
@@ -111,17 +127,21 @@ def cmd_status(_args) -> None:
     for p in pages:
         by_lab[p["lab"]] = by_lab.get(p["lab"], 0) + 1
     state = core.load_state()
-    _print({
-        "pack": str(core.PACK),
-        "generated_at": index.get("generated_at"),
-        "pages": by_lab,
-        "stale": {f"{p['lab']}/{p['slug']}": p.get("stale_since", "") for p in pages if p.get("stale")},
-        "aliases": {k: v["value"] for k, v in index.get("aliases", {}).items()},
-        "last_full_refresh": state.get("last_full"),
-        "signals_tracked": len(state["http"].get("resources", {})),
-        "watcher": subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{LABEL}"],
-                                  capture_output=True).returncode == 0,
-    })
+    _print(
+        {
+            "pack": str(core.PACK),
+            "generated_at": index.get("generated_at"),
+            "pages": by_lab,
+            "stale": {f"{p['lab']}/{p['slug']}": p.get("stale_since", "") for p in pages if p.get("stale")},
+            "aliases": {k: v["value"] for k, v in index.get("aliases", {}).items()},
+            "last_full_refresh": state.get("last_full"),
+            "signals_tracked": len(state["http"].get("resources", {})),
+            "watcher": subprocess.run(
+                ["launchctl", "print", f"gui/{os.getuid()}/{LABEL}"], capture_output=True, check=False
+            ).returncode
+            == 0,
+        }
+    )
 
 
 def link_skill() -> list[str]:
@@ -146,10 +166,13 @@ def cmd_install(args) -> None:
     if not args.no_agent:
         program = core.REPO / ".venv" / "bin" / "prompting-guides"
         core.LOGS.mkdir(parents=True, exist_ok=True)
-        plist = (core.REPO / "launchd" / "watch.plist.template").read_text().format(
-            label=LABEL, program=program, repo=core.REPO, logs=core.LOGS, interval=args.interval)
+        plist = (
+            (core.REPO / "launchd" / "watch.plist.template")
+            .read_text()
+            .format(label=LABEL, program=program, repo=core.REPO, logs=core.LOGS, interval=args.interval)
+        )
         domain = f"gui/{os.getuid()}"
-        subprocess.run(["launchctl", "bootout", f"{domain}/{LABEL}"], capture_output=True)
+        subprocess.run(["launchctl", "bootout", f"{domain}/{LABEL}"], capture_output=True, check=False)
         PLIST.parent.mkdir(parents=True, exist_ok=True)
         PLIST.write_text(plist)
         subprocess.run(["launchctl", "bootstrap", domain, str(PLIST)], check=True)
@@ -157,7 +180,7 @@ def cmd_install(args) -> None:
 
 
 def cmd_uninstall(_args) -> None:
-    subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"], capture_output=True)
+    subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"], capture_output=True, check=False)
     PLIST.unlink(missing_ok=True)
     for d in SKILL_DIRS:
         link = d / core.PACK.name
@@ -170,7 +193,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     p = argparse.ArgumentParser(prog="prompting-guides", description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
-    f = sub.add_parser("fetch", help="download pages (all labs, or --lab) into the pack and commit")
+    f = sub.add_parser("fetch", help="download pages (all labs, or --lab) into the pack, render and commit")
     f.add_argument("--lab", action="append", help="lab id; repeatable")
     f.add_argument("-v", "--verbose", action="store_true")
     f.add_argument("--no-model", action="store_true", help="leave undecided candidates pending")
@@ -187,12 +210,16 @@ def main() -> None:
     b = sub.add_parser("blocks", help="a page's blocks with their hashes and labels, for owner rulings")
     b.add_argument("page", help="lab/slug")
     b.set_defaults(func=cmd_blocks)
-    sub.add_parser("render", help="write the reading files, SKILL.md and the indexes from the pack").set_defaults(func=cmd_render)
+    sub.add_parser("render", help="write the reading files, SKILL.md and the indexes from the pack").set_defaults(
+        func=cmd_render
+    )
     t = sub.add_parser("target", help="the reading files for a model, an environment and a kind of prompt")
     t.add_argument("--model", help="model id or name, e.g. claude-opus-5-5")
     t.add_argument("--lab", help="lab id, when the model is unknown or chosen by the product")
     t.add_argument("--env", help="environment id, e.g. codex")
-    t.add_argument("--kind", choices=["system", "instructions", "tools", "delegation", "effort", "image", "video", "audio"])
+    t.add_argument(
+        "--kind", choices=["system", "instructions", "tools", "delegation", "effort", "image", "video", "audio"]
+    )
     t.set_defaults(func=cmd_target)
     sub.add_parser("status", help="what the pack holds").set_defaults(func=cmd_status)
     i = sub.add_parser("install", help="create the pack, link it into agent skill folders, start the watcher")

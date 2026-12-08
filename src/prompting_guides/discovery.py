@@ -1,5 +1,5 @@
 """Discovery: every page a lab lists or links to is a candidate, and the ledger records the decision
-about each one.
+about each one. The manifest's rules decide what they can; a model decides the rest (`decider`).
 
 The ledger (`ledger.json` in the pack) holds addresses, titles and decisions, never page text."""
 
@@ -9,20 +9,80 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from . import core, parse
+from .client import Ask, Client
 from .net import Fetcher
+from .pages import Gone, get_page, heading_lines, html_to_md
 
 log = logging.getLogger("prompting_guides")
 
 INDEX_DEPTH = 3  # an index may list section indexes (ElevenLabs nests them)
+GENERIC_SLUGS = {"migration-guide", "prompting", "overview", "index", "best-practices", "readme"}
+OUTLINE_CHARS = 2500  # how much of an ambiguous page the deciding model is shown, after its headings
+READ_BATCH = 25
 ENTRY = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)(?::[ \t]*(.*))?")
 SITEMAP_LOC = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>")
-FEED_ITEM = re.compile(r"<item\b.*?</item>", re.S)
+FEED_ITEM = re.compile(r"<item\b.*?</item>", re.DOTALL)
 HREF = re.compile(r"""\]\(\s*<?([^)\s>]+)|\bhref=["']([^"']+)["']""")
 MAX_REFERRERS = 20
+
+DECIDE_PROMPT = """\
+You are deciding which of an AI lab's documentation pages belong in an offline library of the \
+lab's official guidance on writing prompts.
+
+What the library is for. People and AI agents read it when they are about to write a prompt for \
+one of the lab's current models or products: a typed request, a system prompt, an instruction file \
+or skill, a tool description, a brief for a subagent, or a prompt for an image, video or audio \
+model. They also use it to choose a reasoning effort level. Each included page is later split into \
+passages and sorted, and reference passages are filtered out then, so a page that is partly about \
+prompting is worth including. When you can't tell, include: a page that turns out to hold nothing \
+for a prompt writer costs little, and a page left out is never read.
+
+Include a page that is likely to hold the lab's advice on how to write or structure prompts and \
+instructions for its current models or products, or facts a prompt writer needs: how a model or \
+product reads instructions, model-specific behaviour and migration notes that change how prompts \
+should be written, effort or thinking levels and when to use them, instruction files, skills, \
+subagents and how to brief them, prompt examples and prompt libraries, and prompting for image, \
+video or audio models.
+
+Ignore a page about anything else: API reference and SDK usage; feature guides about request \
+mechanics rather than wording (how to call tools, streaming, batches, files, embeddings, \
+fine-tuning); setup and installation; pricing, billing, limits and administration; security and \
+compliance; release notes; marketing and product tours; pages for models the lab has retired or \
+calls legacy; and translations or copies of a page that is already listed.
+
+The list shows every page the lab's indexes and included pages point to. Entries marked "included" \
+are already in the library and show what belongs. Entries marked "ignored" were ruled out. Decide \
+each entry marked "?". An entry marked "? earlier: include" or "? earlier: ignore" was decided \
+before and is listed again because its title changed or another page now links to it: keep the \
+earlier decision unless what you see now shows it was wrong. When its title, address and description don't settle it, answer "read": the \
+page is then fetched and you decide from its outline."""
+
+READ_PROMPT = (
+    DECIDE_PROMPT.rsplit("\n\n", 1)[0]
+    + """
+
+Each entry below is a page whose title didn't settle the question. You are shown its headings and \
+its opening text. Decide each one: include or ignore."""
+)
+
+WHY = [
+    "prompting guidance",
+    "model or product behaviour a prompt writer needs",
+    "effort levels",
+    "instruction files, skills or subagents",
+    "media prompting",
+    "retired or legacy model",
+    "API reference or request mechanics",
+    "setup or tooling",
+    "pricing, billing or administration",
+    "duplicate or translation",
+    "not about prompting",
+]
 
 
 @dataclass
@@ -49,10 +109,14 @@ def _is_index(url: str) -> bool:
 
 def feed_entries(xml: str) -> list[tuple[str, str, str]]:
     """(title, link, description) of each item of an RSS feed."""
+
     def part(item: str, tag: str) -> str:
-        m = re.search(rf"<{tag}\b[^>]*>(.*?)</{tag}>", item, re.S)
-        return html.unescape(re.sub(r"<!\[CDATA\[(.*?)\]\]>", r"\1", m.group(1), flags=re.S)).strip() if m else ""
-    return [(part(i, "title"), part(i, "link"), part(i, "description")) for i in FEED_ITEM.findall(xml) if part(i, "link")]
+        m = re.search(rf"<{tag}\b[^>]*>(.*?)</{tag}>", item, re.DOTALL)
+        return html.unescape(re.sub(r"<!\[CDATA\[(.*?)\]\]>", r"\1", m.group(1), flags=re.DOTALL)).strip() if m else ""
+
+    return [
+        (part(i, "title"), part(i, "link"), part(i, "description")) for i in FEED_ITEM.findall(xml) if part(i, "link")
+    ]
 
 
 def index_entries(lab: core.Lab, fetcher: Fetcher) -> tuple[list[tuple[str, str, str, str]], set[str], list[str]]:
@@ -109,11 +173,12 @@ def official_hosts(lab: core.Lab, manifest: core.Manifest) -> set[str]:
     return {urlsplit(u).netloc.lower() for u in urls}
 
 
-def candidates(lab: core.Lab, manifest: core.Manifest, pack: Path, pages: list[dict],
-               fetcher: Fetcher) -> tuple[dict[str, Candidate], set[str], list[str]]:
+def candidates(
+    lab: core.Lab, manifest: core.Manifest, pack: Path, pages: list[dict], fetcher: Fetcher
+) -> tuple[dict[str, Candidate], set[str], list[str]]:
     """Every address the lab's indexes list, plus every link to an official address from the pages
     already in the pack (`pages`: their index.json rows). Keyed by canonical address. A section the
-    lab publishes as JSON (`[discovery.json_pages]`, see core.get_page) is listed from its own file.
+    lab publishes as JSON (`[discovery.json_pages]`, see `pages.get_page`) is listed from its own file.
 
     Also returns the indexes that were read and the ones that weren't."""
     entries, read, unread = index_entries(lab, fetcher)
@@ -125,8 +190,10 @@ def candidates(lab: core.Lab, manifest: core.Manifest, pack: Path, pages: list[d
             unread.append(spec["index"])
         else:
             read.add(spec["index"])
-            entries += [(page.get("title", ""), spec["address"].format(slug=slug), page.get("description", ""),
-                         spec["index"]) for slug, page in listed.items()]
+            entries += [
+                (page.get("title", ""), spec["address"].format(slug=slug), page.get("description", ""), spec["index"])
+                for slug, page in listed.items()
+            ]
     hosts = official_hosts(lab, manifest)
     also = manifest.discovery.get("official", {}).get(lab.id, [])  # e.g. the lab's skills repository
 
@@ -148,7 +215,9 @@ def candidates(lab: core.Lab, manifest: core.Manifest, pack: Path, pages: list[d
             lines = (pack / row["file"]).read_text().splitlines()
         except FileNotFoundError:
             continue
-        code = {i for f in parse._fences(lines, 0) for i in range(f.start, f.end)}  # an example's links aren't the lab's
+        code = {
+            i for f in parse.code_fences(lines, 0) for i in range(f.start, f.end)
+        }  # an example's links aren't the lab's
         for n, line in enumerate(lines, 1):
             if n - 1 in code:
                 continue
@@ -165,18 +234,25 @@ def candidates(lab: core.Lab, manifest: core.Manifest, pack: Path, pages: list[d
                 if key not in out:
                     parts = urlsplit(key)
                     fetch = key
-                    if parts.netloc in md_hosts and not parts.query and parts.path and "." not in parts.path.rsplit("/", 1)[-1]:
+                    if (
+                        parts.netloc in md_hosts
+                        and not parts.query
+                        and parts.path
+                        and "." not in parts.path.rsplit("/", 1)[-1]
+                    ):
                         fetch = key + ".md"
                     text = re.search(r"\[([^\]]*)\]\(\s*<?" + re.escape(href), line)
                     out[key] = Candidate(url=fetch, title=text.group(1).strip() if text else "")
                 ref = f"{row['lab']}/{row['slug']}:{n}"
                 if len(out[key].pages) < MAX_REFERRERS and not any(
-                        r.rsplit(":", 1)[0] == f"{row['lab']}/{row['slug']}" for r in out[key].pages):
+                    r.rsplit(":", 1)[0] == f"{row['lab']}/{row['slug']}" for r in out[key].pages
+                ):
                     out[key].pages.append(ref)
     return out, read, unread
 
 
 # --- the ledger ---------------------------------------------------------------------------------
+
 
 def read_ledger(pack: Path) -> dict:
     try:
@@ -208,8 +284,9 @@ def _basis(cand: Candidate) -> str:
     return hashlib.sha256(f"{cand.title}\n{cand.description}".encode()).hexdigest()[:16]
 
 
-def update(ledger: dict, lab: core.Lab, manifest: core.Manifest, found: dict[str, Candidate],
-           read: set[str], models: list[str]) -> list[str]:
+def update(
+    ledger: dict, lab: core.Lab, manifest: core.Manifest, found: dict[str, Candidate], read: set[str], models: list[str]
+) -> list[str]:
     """Bring the lab's records in line with what was found (`read`: the indexes read this time).
     Manifest rules are applied afresh on every run. A model's decision stands until the page's
     title or description changes, a page that didn't link to it before does, or the lab's model
@@ -223,55 +300,76 @@ def update(ledger: dict, lab: core.Lab, manifest: core.Manifest, found: dict[str
     now = core.now_iso()
     # A record that nothing lists or links to any more is dropped, and its page leaves the pack,
     # unless an index that listed it couldn't be read this time.
-    for key in [k for k, r in records.items() if r["lab"] == lab.id and k not in found
-                and set(r["found"]["indexes"]) <= read]:
+    for key in [
+        k for k, r in records.items() if r["lab"] == lab.id and k not in found and set(r["found"]["indexes"]) <= read
+    ]:
         del records[key]
     pending = []
     for key, cand in found.items():
         rec = records.get(key)
         fresh = rec is None
         if fresh:
-            rec = records[key] = {"lab": lab.id, "decision": "pending", "reason": "", "by": "", "at": now,
-                                  "review": "new", "review_since": now}
+            rec = records[key] = {
+                "lab": lab.id,
+                "decision": "pending",
+                "reason": "",
+                "by": "",
+                "at": now,
+                "review": "new",
+                "review_since": now,
+            }
         elif rec["lab"] != lab.id:
             continue  # another lab's record for the same address
         before = {r.rsplit(":", 1)[0] for r in rec.get("found", {}).get("pages", [])}
         newly_linked = not fresh and bool({r.rsplit(":", 1)[0] for r in cand.pages} - before)
         basis = _basis(cand)
         changed = not fresh and rec.get("basis") != basis
-        rec.update(url=cand.url, title=cand.title or rec.get("title", ""), basis=basis,
-                   found={"indexes": cand.indexes, "pages": cand.pages})
+        rec.update(
+            url=cand.url,
+            title=cand.title or rec.get("title", ""),
+            basis=basis,
+            found={"indexes": cand.indexes, "pages": cand.pages},
+        )
         ruled = rule_decision(lab, manifest, key, cand)
         if rec["by"] == "copy" and not (ruled and ruled[2] == "owner"):
             pass  # the same text as another page of the pack: `release_copies` says when to look again
         elif rec["by"] == "gone" and not (changed or newly_linked) and not (ruled and ruled[2] == "owner"):
             # Its address stopped answering and nothing about its listing has changed: it is decided.
-            for stale in ("review", "review_since", "asked"):
-                rec.pop(stale, None)
+            _settle(rec)
         elif ruled:
             if (rec["decision"], rec["reason"], rec["by"]) != ruled:
                 rec.update(decision=ruled[0], reason=ruled[1], by=ruled[2], at=now)
-            for stale in ("review", "review_since", "asked", "was", "same_as", "sha256"):
+            _settle(rec)
+            for stale in ("was", "same_as", "sha256"):
                 rec.pop(stale, None)
         elif rec["by"] in ("owner", "rule", "gone"):
             # The rule that decided it is gone from the manifest, or the address is listed again.
             rec.update(decision="pending", reason="", by="", at=now, review="new", review_since=now)
         elif rec["by"] and (changed or newly_linked or models_changed):
             # The earlier decision stays in force until the page is decided again.
-            rec["review"] = ("title or description changed" if changed else
-                             "newly linked from a page in the pack" if newly_linked else
-                             "the lab's model list changed")
+            rec["review"] = (
+                "title or description changed"
+                if changed
+                else "newly linked from a page in the pack"
+                if newly_linked
+                else "the lab's model list changed"
+            )
             rec.setdefault("review_since", now)
         if rec.get("review"):
             pending.append(key)
     return pending
 
 
-def decide(ledger: dict, key: str, decision: str, reason: str, who: str) -> None:
-    rec = ledger["records"][key]
-    rec.update(decision=decision, reason=reason, by=who, at=core.now_iso())
+def _settle(rec: dict) -> None:
+    """The record is decided: nothing about it waits for a review."""
     for key in ("review", "review_since", "asked"):
         rec.pop(key, None)
+
+
+def record_decision(ledger: dict, key: str, decision: str, reason: str, who: str) -> None:
+    rec = ledger["records"][key]
+    rec.update(decision=decision, reason=reason, by=who, at=core.now_iso())
+    _settle(rec)
 
 
 def mark_gone(ledger: dict, url: str) -> None:
@@ -279,8 +377,7 @@ def mark_gone(ledger: dict, url: str) -> None:
     rec = ledger["records"].get(canonical(url))
     if rec:
         rec.update(decision="ignore", reason="the address returned 404 or 410", by="gone", at=core.now_iso())
-        for key in ("review", "review_since", "asked"):
-            rec.pop(key, None)
+        _settle(rec)
 
 
 def mark_copy(ledger: dict, url: str, kept: str, sha256: str) -> None:
@@ -288,8 +385,15 @@ def mark_copy(ledger: dict, url: str, kept: str, sha256: str) -> None:
     it matched, so that it is fetched again only when that page changes."""
     rec = ledger["records"].get(canonical(url))
     if rec:
-        rec.update(was=[rec["decision"], rec["reason"], rec["by"]], decision="ignore",
-                   reason=f"the same text as {kept}", by="copy", at=core.now_iso(), same_as=kept, sha256=sha256)
+        rec.update(
+            was=[rec["decision"], rec["reason"], rec["by"]],
+            decision="ignore",
+            reason=f"the same text as {kept}",
+            by="copy",
+            at=core.now_iso(),
+            same_as=kept,
+            sha256=sha256,
+        )
 
 
 def release_copies(ledger: dict, lab: core.Lab, pages: dict[str, str]) -> None:
@@ -308,7 +412,8 @@ def included_pages(ledger: dict, lab: core.Lab, manifest: core.Manifest) -> list
     known = [p for p in manifest.pages if p.lab == lab.id]
     listed = {canonical(p.url) for p in known}
     taken = {p.slug for p in known} | {
-        r["slug"] for r in ledger["records"].values() if r["lab"] == lab.id and r.get("slug")}
+        r["slug"] for r in ledger["records"].values() if r["lab"] == lab.id and r.get("slug")
+    }
     pages = []
     for key, rec in ledger["records"].items():
         if rec["lab"] != lab.id or rec.get("decision") != "include" or key in listed:
@@ -322,14 +427,32 @@ def included_pages(ledger: dict, lab: core.Lab, manifest: core.Manifest) -> list
                 models = [lab.model_prefix + m.group(1)]
                 break
         kind = lab.discover_kind if any(re.search(rx, rec["url"]) for rx in lab.discover) else "general"
-        pages.append(core.Page(lab=lab.id, slug=rec["slug"], title=rec.get("title") or rec["slug"],
-                               url=rec["url"], kind=kind, models=models, discovered=True))
+        pages.append(
+            core.Page(
+                lab=lab.id,
+                slug=rec["slug"],
+                title=rec.get("title") or rec["slug"],
+                url=rec["url"],
+                kind=kind,
+                models=models,
+                discovered=True,
+            )
+        )
     return pages
+
+
+def slug_from_url(url: str) -> str:
+    path = url.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+    parts = [p.removesuffix(".md").removesuffix(".html") for p in path.split("/")]
+    last = parts[-1]
+    if last.lower() in GENERIC_SLUGS and len(parts) > 1:
+        last = f"{last}-{parts[-2]}"
+    return re.sub(r"[^a-z0-9.-]+", "-", last.lower()).strip("-")
 
 
 def unique_slug(key: str, taken: set[str]) -> str:
     parts = [p for p in urlsplit(key).path.split("/") if p]
-    slug = core.slug_from_url(key)
+    slug = slug_from_url(key)
     depth = 2
     while slug in taken and depth <= len(parts):
         slug = re.sub(r"[^a-z0-9.-]+", "-", "-".join(parts[-depth:]).lower()).strip("-")
@@ -339,3 +462,144 @@ def unique_slug(key: str, taken: set[str]) -> str:
     while slug in taken:
         slug += "-" + hashlib.sha256(key.encode()).hexdigest()[:6]
     return slug
+
+
+def seed_decisions(pack: Path) -> None:
+    """Take the decisions that came with the install (`core.SEED`) for the records that have none."""
+    try:
+        seed = json.loads((core.SEED / "ledger.json").read_text())
+    except (FileNotFoundError, json.JSONDecodeError):
+        return
+    ledger = read_ledger(pack)
+    for lab, lab_state in seed.get("labs", {}).items():
+        ledger["labs"].setdefault(lab, lab_state)
+    for key, rec in seed["records"].items():
+        mine = ledger["records"].get(key)
+        if rec.get("by", "").startswith("model") and (mine is None or not mine.get("by")):
+            ledger["records"][key] = {k: v for k, v in rec.items() if k not in ("review", "review_since", "asked")}
+    write_ledger(pack, ledger)
+
+
+# --- the model's decisions --------------------------------------------------------------------------
+
+
+def _decision_schema(choices: list[str]) -> dict:
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["decisions"],
+        "properties": {
+            "decisions": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["n", "decision", "why"],
+                    "properties": {
+                        "n": {"type": "integer"},
+                        "decision": {"type": "string", "enum": choices},
+                        "why": {"type": "string", "enum": WHY},
+                    },
+                },
+            }
+        },
+    }
+
+
+def _outline(cand: Candidate, fetcher: Fetcher) -> str:
+    """Headings and opening text of a page, for a decision its title couldn't settle."""
+    resp = get_page(fetcher, cand.url)
+    if resp.status in (404, 410):
+        raise Gone(f"HTTP {resp.status}")
+    if resp.status != 200:
+        raise RuntimeError(f"HTTP {resp.status}")
+    text = html_to_md(resp.text) if "html" in resp.content_type else resp.text
+    heads = "\n".join(heading_lines(text)[:80])
+    return f"Headings:\n{heads}\n\nOpening text:\n{text[:OUTLINE_CHARS]}"
+
+
+def decider(manifest: core.Manifest, model: Client, fetcher: Fetcher):
+    """The `decide` callback for `watcher.refresh`: asks the model about a lab's undecided
+    candidates, with the lab's whole listing in view, and reads the pages whose titles don't settle
+    it. It changes only that lab's records."""
+    who = f"model {model.fast} {hashlib.sha256(DECIDE_PROMPT.encode()).hexdigest()[:8]}"
+
+    def decide(lab: core.Lab, cands: dict[str, Candidate], pending: list[str], ledger: dict) -> None:
+        # A candidate the model was asked about and couldn't settle (its page didn't load, or the
+        # answer left it out) is asked about again a day later, not on every pass.
+        day_ago = (datetime.now(UTC) - timedelta(hours=24)).isoformat(timespec="seconds")
+        pending = [k for k in pending if ledger["records"][k].get("asked", "") <= day_ago]
+        if not pending:
+            return
+        for key in pending:
+            ledger["records"][key]["asked"] = core.now_iso()
+        keys = sorted(cands)
+        number = {key: n for n, key in enumerate(keys, 1)}
+        lines = [
+            f"Lab: {lab.name}",
+            "Its current models: " + ", ".join(m.name for m in manifest.models if m.lab == lab.id),
+            "",
+            "Pages:",
+        ]
+        asked = set(pending)
+        for key in keys:
+            cand, rec = cands[key], ledger["records"][key]
+            if key in asked:
+                mark = "?" if rec["decision"] == "pending" else f"? earlier: {rec['decision']}"
+            elif rec["decision"] == "include":
+                mark = "included"
+            else:
+                mark = f"ignored ({rec['reason']})"
+            line = f"{number[key]}. [{mark}] {cand.title or '(no title)'} | {key}"
+            if key in asked and cand.description:
+                line += f" | {cand.description[:300]}"
+            if key in asked and cand.pages and not cand.indexes:
+                line += f" | linked from {', '.join(p.rsplit(':', 1)[0] for p in cand.pages[:3])}"
+            lines.append(line)
+        answer, _ = model.ask(
+            Ask(
+                "",
+                DECIDE_PROMPT,
+                "\n".join(lines),
+                _decision_schema(["include", "ignore", "read"]),
+                f"{lab.id} candidates",
+            )
+        )
+        by_number = {n: key for key, n in number.items()}
+        to_read = []
+        for d in answer["decisions"]:
+            key = by_number.get(d["n"])
+            if key not in asked:
+                continue
+            if d["decision"] == "read":
+                to_read.append(key)
+            else:
+                record_decision(ledger, key, d["decision"], d["why"], who)
+        for at in range(0, len(to_read), READ_BATCH):
+            batch, parts = to_read[at : at + READ_BATCH], []
+            for key in batch:
+                try:
+                    parts.append(
+                        f'<page n="{number[key]}" title="{cands[key].title}" address="{key}">\n'
+                        f"{_outline(cands[key], fetcher)}\n</page>"
+                    )
+                except Gone:  # nothing is published there: it isn't asked about again
+                    mark_gone(ledger, key)
+                except Exception as exc:  # noqa: BLE001 - it stays pending and is asked about again
+                    log.warning("reading %s: %s", key, exc)
+            if not parts:
+                continue
+            answer, _ = model.ask(
+                Ask(
+                    "",
+                    READ_PROMPT,
+                    f"Lab: {lab.name}\n\n" + "\n\n".join(parts),
+                    _decision_schema(["include", "ignore"]),
+                    f"{lab.id} candidates read",
+                )
+            )
+            for d in answer["decisions"]:
+                if (key := by_number.get(d["n"])) in batch:
+                    record_decision(ledger, key, d["decision"], d["why"], who)
+
+    return decide

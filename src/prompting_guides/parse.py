@@ -10,6 +10,7 @@ it, numbered from 1; its own heading is unit 0."""
 
 import re
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 from markdown_it import MarkdownIt
 
@@ -65,8 +66,11 @@ class Block:
 
     def lines(self, page: list[str]) -> list[tuple[int, str]]:
         """The block's lines without the skipped ones; (line number, text) pairs."""
-        return [(i, ANCHOR.sub("", page[i])) for i in range(self.start, self.end)
-                if not any(a <= i < b for a, b in self.skip)]
+        return [
+            (i, ANCHOR.sub("", page[i]))
+            for i in range(self.start, self.end)
+            if not any(a <= i < b for a, b in self.skip)
+        ]
 
     def text(self, page: list[str]) -> str:
         return "\n".join(t for _, t in self.lines(page)).strip("\n")
@@ -145,7 +149,9 @@ def _units(lines: list[str]) -> list[list[str]]:
             units[0] += chunk  # the block's own heading, with the heading it travels under
         elif m := CALLOUT_OPEN.match(first.strip()):
             attach(chunk)
-            if not any(re.match(rf"^\s*</{m.group(1)}>", ln) or ln.rstrip().endswith(f"</{m.group(1)}>") for ln in chunk):
+            if not any(
+                re.match(rf"^\s*</{m.group(1)}>", ln) or ln.rstrip().endswith(f"</{m.group(1)}>") for ln in chunk
+            ):
                 inside = m.group(1)
         elif FENCE.match(first) or first.startswith((">", " ", "\t")) or all(TAG_CLOSE.match(ln) for ln in chunk):
             attach(chunk)
@@ -168,7 +174,7 @@ def _units(lines: list[str]) -> list[list[str]]:
     return units
 
 
-def _fences(lines: list[str], first: int) -> list[_Fence]:
+def code_fences(lines: list[str], first: int) -> list[_Fence]:
     """Code fences at any indentation or blockquote depth; an unclosed one runs to the end."""
     out, i = [], first
     while i < len(lines):
@@ -242,11 +248,16 @@ def language(label: str, code: str = "") -> str:
 def _fence_variant(fence: _Fence, lines: list[str], start: int | None = None, label: str = "") -> _Variant:
     info = ATTR.sub(lambda m: m.group(2) if m.group(1) == "customLanguage" else "", fence.info)
     words = [w for w in re.sub(r"\{[^}]*\}", "", info).split() if w not in ("wrap", "expandable")]
-    code = "\n".join(QUOTE.sub("", ln) for ln in lines[fence.start + 1:fence.end - 1])
+    code = "\n".join(QUOTE.sub("", ln) for ln in lines[fence.start + 1 : fence.end - 1])
     names = [label] if label else words[1:2] + words[:1] + words[2:3]
     lang = next((found for name in names if (found := language(name, code))), "")
-    if not label and len(words) > 1 and not language(words[1]) and words[1].lower() not in ("theme",) \
-            and words[0].lower() in ("bash", "sh", "shell"):
+    if (
+        not label
+        and len(words) > 1
+        and not language(words[1])
+        and words[1].lower() not in ("theme",)
+        and words[0].lower() in ("bash", "sh", "shell")
+    ):
         lang = ""  # "bash CLI": the display name says it is not cURL
     return _Variant(label or " ".join(words[:2]), lang, fence.start if start is None else start, fence.end)
 
@@ -283,8 +294,9 @@ def _containers(lines: list[str], first: int, fences: list[_Fence]):
                 label = node["attrs"].get("label") or node["attrs"].get("title") or ""
                 parent = next((s for s in reversed(stack) if s["kind"] == "Tabs"), None)
                 if parent:
-                    inner = "\n".join(ln for f in fences if node["start"] < f.start < i
-                                      for ln in lines[f.start + 1:f.end - 1])
+                    inner = "\n".join(
+                        ln for f in fences if node["start"] < f.start < i for ln in lines[f.start + 1 : f.end - 1]
+                    )
                     parent["variants"].append(_Variant(label, language(label, inner), node["start"], i + 1))
             elif kind == "Tabs" and node["variants"]:
                 groups.append(node["variants"])
@@ -303,7 +315,7 @@ def _containers(lines: list[str], first: int, fences: list[_Fence]):
                 j = i + 1
                 while j < len(lines) and lines[j].startswith(">"):
                     j += 1
-                code = "\n".join(QUOTE.sub("", ln) for ln in lines[i + 1:j])
+                code = "\n".join(QUOTE.sub("", ln) for ln in lines[i + 1 : j])
                 variants.append(_Variant(m.group(1), language(m.group(1), code), i, j))
                 i = j
                 while i < len(lines) and not lines[i].strip():
@@ -366,7 +378,7 @@ def _collapse(group: list[_Variant], lines: list[str], fences: list[_Fence]) -> 
     if len(sdk) < 2:
         return []
     keep = next((v for v in sdk if v.lang == "python"), None) or next((v for v in sdk if v.lang == "curl"), sdk[0])
-    kept = _norm("\n".join(QUOTE.sub("", ln) for ln in lines[keep.start:keep.end]))
+    kept = _norm("\n".join(QUOTE.sub("", ln) for ln in lines[keep.start : keep.end]))
     drop = []
     for v in sdk:
         if v is keep:
@@ -377,7 +389,7 @@ def _collapse(group: list[_Variant], lines: list[str], fences: list[_Fence]) -> 
         wrapper = re.compile(r"^(</?Tab\b[^>]*>|\{%\s*/?tab\b[^%]*%\}|\[tab\].*|\*\*`?[^*`]+`?\*\*:?)?$")
         if not inside or not all(wrapper.match(p) for p in prose):
             continue  # it holds more than code
-        body = "\n".join(QUOTE.sub("", ln) for f in inside for ln in lines[f.start + 1:f.end - 1])
+        body = "\n".join(QUOTE.sub("", ln) for f in inside for ln in lines[f.start + 1 : f.end - 1])
         if all(lit in kept for lit in _literals(body)):
             drop.append((v.start, v.end))
     return drop
@@ -394,6 +406,7 @@ def _model_units(lines: list[str], start: int, end: int, taken: set[int], names:
             continue  # bold text in the middle of a paragraph
         label = LINK_TEXT.sub(r"\1", m.group("label")).strip(" :`")  # "[Fable 5.1](..) & [Mythos 5.1](..)"
         found.append((i, "list" if m.group("list") else "para", label))
+
     def named(label: str) -> bool:
         return any(n.lower() in label.lower() for n in names)
 
@@ -430,7 +443,7 @@ def parse(text: str, model_names: list[str] | None = None) -> Parsed:
     lines = text.split("\n")
     body, meta, title = _frontmatter(lines)
     skip: list[tuple[int, int]] = [(0, body)] if body else []
-    fences = _fences(lines, body)
+    fences = code_fences(lines, body)
     in_fence = {i for f in fences for i in range(f.start, f.end)}
 
     # Headings at the top level of the page (not inside a quote, a list or a fence).
@@ -465,7 +478,7 @@ def parse(text: str, model_names: list[str] | None = None) -> Parsed:
     # Sections: the text under each heading; the text before the first heading is one too.
     bounds = [(body, 0, "")] + heads + [(len(lines), 0, "")]
     sections, stack = [], []
-    for (start, level, name), (end, _, _) in zip(bounds, bounds[1:]):
+    for (start, level, name), (end, _, _) in pairwise(bounds):
         if level:
             stack = [(lv, t) for lv, t in stack if lv < level] + [(level, name)]
         sections.append([start, end, tuple(t for _, t in stack), level])
@@ -493,8 +506,12 @@ def parse(text: str, model_names: list[str] | None = None) -> Parsed:
     # Tabs that switch between something other than programming languages (models, clients,
     # examples): each tab is its own block. Bare labelled fences are only when a label names a
     # model; other labelled examples ("Original prompt", "Improved prompt") stay with their text.
-    separate = [v for g in groups if not any(v.lang for v in g) and (
-        not g[0].bare or any(n.lower() in v.label.lower() for v in g for n in names)) for v in g]
+    separate = [
+        v
+        for g in groups
+        if not any(v.lang for v in g) and (not g[0].bare or any(n.lower() in v.label.lower() for v in g for n in names))
+        for v in g
+    ]
     head_lines = {at for at, _, _ in heads}
     grouped = {i for g in groups for v in g for i in range(v.start, v.end)}
     blocks: list[Block] = []
@@ -515,7 +532,7 @@ def parse(text: str, model_names: list[str] | None = None) -> Parsed:
                 cuts.setdefault(last, "")
         edges = sorted(cuts)
         held = None  # a piece that is only a heading goes with the piece after it
-        for a, b in zip(edges, edges[1:]):
+        for a, b in pairwise(edges):
             shown = [i for i in range(a, b) if lines[i].strip() and i not in skipped]
             if not shown:
                 continue
@@ -524,6 +541,15 @@ def parse(text: str, model_names: list[str] | None = None) -> Parsed:
                 continue
             first, held = (a if held is None else held), None
             client = next((ids for ca, cb, ids in clients if ca <= a < cb), ())
-            blocks.append(Block(n=len(blocks) + 1, start=first, end=b, path=path, label=cuts[a], client=client,
-                                skip=[(max(x, first), min(y, b)) for x, y in skip if x < b and y > first]))
+            blocks.append(
+                Block(
+                    n=len(blocks) + 1,
+                    start=first,
+                    end=b,
+                    path=path,
+                    label=cuts[a],
+                    client=client,
+                    skip=[(max(x, first), min(y, b)) for x, y in skip if x < b and y > first],
+                )
+            )
     return Parsed(lines=lines, title=title, meta=meta, blocks=blocks, skip=sorted(set(skip)))

@@ -13,7 +13,7 @@
 
 Every passage is made of exact lines of a lab's page. `views/skill/` is for agents that load the
 pack before writing any kind of prompt. `views/rewrite/` holds only the units a judge found to
-license an edit to a dictated message (`classify.rewrite_changed`); it never falls back to a whole
+license an edit to a dictated message (`rewrite.judge`); it never falls back to a whole
 page. A block without a label is left out of both, except that a page the manifest lists, none of
 whose text has a label yet, is used whole in `views/skill/` under the scope its entry gives."""
 
@@ -22,7 +22,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import classify, core, discovery, parse
+from . import core, discovery, labels, parse
 
 MAX_CHARS = 70_000  # a reading file larger than this is split, so each part fits in one read
 MAX_LINES = 1_800
@@ -35,8 +35,16 @@ OVERLAYS = {  # use -> (file, what the reader is writing)
     "delegation": ("delegation.md", "a brief for a subagent or another agent"),
     "effort": ("effort.md", "nothing yet: choosing a reasoning effort level"),
 }
-KIND_USE = {"general": "message", "model": "message", "agent-env": "message", "chat-app": "message",
-            "effort": "effort", "image": "media", "video": "media", "audio": "media"}
+KIND_USE = {
+    "general": "message",
+    "model": "message",
+    "agent-env": "message",
+    "chat-app": "message",
+    "effort": "effort",
+    "image": "media",
+    "video": "media",
+    "audio": "media",
+}
 LAB_DATE = re.compile(r"^\**(?:Last updated|Updated)\**:?\s+(?:on\s+)?(\d{4}-\d{2}-\d{2}|[A-Z][a-z]+ \d{1,2}, \d{4})")
 
 
@@ -95,21 +103,14 @@ class Catalogue:
         self.environments = manifest.environments
         self.names = {m.id: m.name for m in manifest.models}
         self.model_lab = {m.id: m.lab for m in manifest.models}
-        self.alias: dict[tuple[str, str], str] = {}
-        for m in manifest.models:
-            for name in (m.id, *m.aliases):
-                self.alias[(m.lab, _key(name))] = m.id
+        self.alias = core.model_aliases(manifest)
 
     def model(self, lab: str, model_id: str) -> str:
         """The catalogue's id for a model the classification names."""
-        return self.alias.get((lab, _key(model_id)), model_id)
+        return self.alias.get((lab, core.model_key(model_id)), model_id)
 
 
-def _key(model_id: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", model_id.lower())
-
-
-def page_passages(pack: Path, row: dict, cat: Catalogue, labels: dict[str, dict]) -> dict:
+def page_passages(pack: Path, row: dict, cat: Catalogue, known: dict[str, dict]) -> dict:
     """One page's passages for both views, from the lab's labels (hash -> label):
     {"skill", "rewrite": passages, "state", "overrides": the manifest rulings that matched,
     "sections": the headings of its kept blocks, "task": whether it holds guidance for one job}.
@@ -120,9 +121,9 @@ def page_passages(pack: Path, row: dict, cat: Catalogue, labels: dict[str, dict]
     environments = [s for s in row.get("surfaces", []) if s in cat.environments]
     models = sorted({cat.model(row["lab"], m) for m in row.get("models", [])})
     parsed = parse.parse((pack / row["file"]).read_text(), parse.model_names(cat.manifest, row["lab"]))
-    hashes = classify.block_hashes(row, parsed, cat.manifest)
+    hashes = labels.block_hashes(row, parsed, cat.manifest)
     date = next((m.group(1) for line in parsed.lines[:60] if (m := LAB_DATE.match(line))), "")
-    found = sum(h in labels for h in hashes)
+    found = sum(h in known for h in hashes)
     state = "sorted" if found == len(hashes) else "partly" if found else "left out"
     whole = None
     if not found and hashes and not row.get("discovered") and (use := KIND_USE.get(row["kind"])):
@@ -135,47 +136,69 @@ def page_passages(pack: Path, row: dict, cat: Catalogue, labels: dict[str, dict]
     def add(view: str, b: parse.Block, entry: dict, body: str) -> None:
         """Neighbouring blocks with the same answers become one passage, up to MERGE_CHARS, so
         that a long page can be split between reading files."""
-        p = Passage(lab=row["lab"], slug=row["slug"], page=row["title"], source=anchor(row, b.path), start=b.start,
-                    text=body, uses=entry["use"], modality=entry["modality"], client=list(b.client), date=date,
-                    models=entry["models"], environments=entry["environments"],
-                    state="whole page" if whole else "", heading=b.path[-1] if b.path else "")
+        p = Passage(
+            lab=row["lab"],
+            slug=row["slug"],
+            page=row["title"],
+            source=anchor(row, b.path),
+            start=b.start,
+            text=body,
+            uses=entry["use"],
+            modality=entry["modality"],
+            client=list(b.client),
+            date=date,
+            models=entry["models"],
+            environments=entry["environments"],
+            state="whole page" if whole else "",
+            heading=b.path[-1] if b.path else "",
+        )
         prev = out[view][-1] if out[view] else None
-        if (prev and last[view] == b.n - 1 and len(prev.text) + len(p.text) <= MERGE_CHARS and all(
-                getattr(prev, k) == getattr(p, k) for k in ("uses", "models", "environments", "modality", "client"))):
+        if (
+            prev
+            and last[view] == b.n - 1
+            and len(prev.text) + len(p.text) <= MERGE_CHARS
+            and all(getattr(prev, k) == getattr(p, k) for k in ("uses", "models", "environments", "modality", "client"))
+        ):
             prev.text += "\n\n" + p.text
         else:
             out[view].append(p)
         last[view] = b.n
 
     for b, h in zip(parsed.blocks, hashes, strict=True):
-        label = labels.get(h) or whole
+        label = known.get(h) or whole
         if not label:
             continue
         # The page's own scope fills in what the label leaves open; the owner's ruling is applied
         # last, so that it can also clear a scope.
-        entry = label | {"models": sorted({cat.model(row["lab"], m) for m in label["models"]}) or models,
-                         "environments": [e for e in label["environments"] if e in cat.environments] or environments}
-        if ruling := classify.override_for(cat.manifest, name, h):
-            out["overrides"] |= {k for k in cat.manifest.classification["override"]
-                                 if k.startswith(f"{name}@") and h.startswith(k.partition("@")[2])}
+        entry = label | {
+            "models": sorted({cat.model(row["lab"], m) for m in label["models"]}) or models,
+            "environments": [e for e in label["environments"] if e in cat.environments] or environments,
+        }
+        if ruling := labels.override_for(cat.manifest, name, h):
+            out["overrides"] |= {
+                k
+                for k in cat.manifest.classification["override"]
+                if k.startswith(f"{name}@") and h.startswith(k.partition("@")[2])
+            }
             entry |= ruling
             entry["models"] = sorted({cat.model(row["lab"], m) for m in entry["models"]})
         out["task"] = out["task"] or entry["use"] == ["task"]
-        if not classify.kept(entry):
+        if not labels.kept(entry):
             continue
         units = b.units(parsed.lines)
-
-        def chosen(numbers) -> str:
-            return squeeze("\n\n".join([units[0]] + [units[u] for u in numbers if 0 < u < len(units)]))
-
-        body = chosen(label["units"]) if label.get("units") else squeeze(b.text(parsed.lines))
+        body = _chosen(units, label["units"]) if label.get("units") else squeeze(b.text(parsed.lines))
         if body:
             add("skill", b, entry, body)
             if b.path and b.path[-1] not in out["sections"]:
                 out["sections"].append(b.path[-1])
-        if classify.rewrite_modality(entry) and label.get("rw", {}).get("keep"):
-            add("rewrite", b, entry, chosen(label["rw"]["keep"]))
+        if labels.rewrite_modality(entry) and label.get("rw", {}).get("keep"):
+            add("rewrite", b, entry, _chosen(units, label["rw"]["keep"]))
     return out
+
+
+def _chosen(units: list[str], numbers: list[int]) -> str:
+    """A block's heading with the units of those numbers."""
+    return squeeze("\n\n".join([units[0]] + [units[u] for u in numbers if 0 < u < len(units)]))
 
 
 def placements(p: Passage, cat: Catalogue, view: str = "skill") -> list[str]:
@@ -196,9 +219,16 @@ def placements(p: Passage, cat: Catalogue, view: str = "skill") -> list[str]:
     elif media:
         files.append(f"{p.lab}/media/{p.modality if p.modality != 'text' else 'other'}.md")
     if view == "skill":
-        files += [f"{p.lab}/{name}" for use, (name, _) in OVERLAYS.items()
-                  if use in uses and (use == "effort" or not base) and not media]
+        files += [
+            f"{p.lab}/{name}"
+            for use, (name, _) in OVERLAYS.items()
+            if use in uses and (use == "effort" or not base) and not media
+        ]
     return files
+
+
+def _cell(text: str) -> str:
+    return text.replace("|", "\\|").replace("\n", " ")
 
 
 def _attr(text: str) -> str:
@@ -229,35 +259,44 @@ def describe(rel: str, cat: Catalogue, lab_names: dict[str, str]) -> tuple[str, 
         return f"{name}: general guidance", f"What {name} publishes about {what}, for any of its models."
     if rest.startswith("models/"):
         model = rest[7:-3]
-        return (f"{name}: {cat.names.get(model, model)}",
-                f"What {name} publishes about {what} for {cat.names.get(model, model)} (`{model}`) in particular. "
-                f"Read `{lab}/general.md` with it.")
+        about = (
+            f"What {name} publishes about {what} for {cat.names.get(model, model)} (`{model}`) in particular. "
+            f"Read `{lab}/general.md` with it."
+        )
+        return f"{name}: {cat.names.get(model, model)}", about
     if rest.startswith("environments/"):
         env = rest[13:-3]
-        return (f"{name}: {cat.environments[env]['name']}",
-                f"What the labs publish about {what} in {cat.environments[env]['name']}. A passage marked "
-                "`models=` applies only to those models.")
+        about = (
+            f"What the labs publish about {what} in {cat.environments[env]['name']}. A passage marked "
+            "`models=` applies only to those models."
+        )
+        return f"{name}: {cat.environments[env]['name']}", about
     if rest.startswith("media/"):
         kind = rest[6:-3]
-        return (f"{name}: {kind} prompts",
-                f"What {name} publishes about prompts for {kind} generation. A passage marked `models=` "
-                "applies only to those models.")
-    title, writing = next((n, w) for n, w in OVERLAYS.values() if n == rest)
+        about = (
+            f"What {name} publishes about prompts for {kind} generation. A passage marked `models=` "
+            "applies only to those models."
+        )
+        return f"{name}: {kind} prompts", about
     if rest == "effort.md":
-        return (f"{name}: reasoning effort", f"What {name} publishes about choosing a reasoning effort or "
-                "thinking level. The levels themselves are in `views/effort.md`. A passage marked `models=` or "
-                "`environments=` applies only there.")
-    return (f"{name}: {title[:-3].replace('-', ' ')}",
-            f"What {name} publishes that applies when you are writing {writing}, beyond its general, model and "
-            "environment files. A passage marked `models=` or `environments=` applies only there.")
+        about = (
+            f"What {name} publishes about choosing a reasoning effort or thinking level. The levels themselves "
+            "are in `views/effort.md`. A passage marked `models=` or `environments=` applies only there."
+        )
+        return f"{name}: reasoning effort", about
+    title, writing = next((n, w) for n, w in OVERLAYS.values() if n == rest)
+    about = (
+        f"What {name} publishes that applies when you are writing {writing}, beyond its general, model and "
+        "environment files. A passage marked `models=` or `environments=` applies only there."
+    )
+    return f"{name}: {title[:-3].replace('-', ' ')}", about
 
 
 def write_file(root: Path, rel: str, title: str, about: str, passages: list[Passage], contents: bool = False) -> dict:
     """Write one reading file, in parts when it is too long for one read. Returns its index entry.
     `contents`: a file in parts opens with a list of what each part holds, so that a reader can
     choose the parts that bear on the prompt being written."""
-    stem = rel[:-3]
-    lab, _, rest = rel.partition("/")
+    stem, rest = rel[:-3], rel.partition("/")[2]
     file_models = {rest[7:-3]} if rest.startswith("models/") else set()
     file_env = rest[13:-3] if rest.startswith("environments/") else ""
     parts: list[list[Passage]] = [[]]
@@ -278,18 +317,29 @@ def write_file(root: Path, rel: str, title: str, about: str, passages: list[Pass
         head = f"# {title}" + (f" (part {i + 1} of {len(parts)})" if len(parts) > 1 else "")
         intro = about + " Each passage is the lab's own text, unedited, with the page and address it comes from."
         if len(parts) > 1 and contents:
-            intro += (f" This file is in {len(parts)} parts. Read this part in full, then the parts whose contents, "
-                      "listed here, bear on what you are writing." if i == 0 else
-                      f" This is one part of a file in {len(parts)} parts; `{Path(names[0]).name}` lists what each holds.")
+            intro += (
+                f" This file is in {len(parts)} parts. Read this part in full, then the parts whose contents, "
+                "listed here, bear on what you are writing."
+                if i == 0
+                else f" This is one part of a file in {len(parts)} parts; `{Path(names[0]).name}` lists what each holds."
+            )
         elif len(parts) > 1:
             intro += " This file is in parts: read all of them (" + ", ".join(f"`{Path(n).name}`" for n in names) + ")."
         listing = []
         if len(parts) > 1 and contents and i == 0:
-            listing = ["Contents:\n" + "\n".join(f"- `{Path(n).name}`: {_contents(ps)}" for n, ps in zip(names, parts, strict=True))]
-        end = (f"<!-- end of {Path(name).name}: {len(passages)} passages from {pages} pages -->" if len(parts) == 1 else
-               f"<!-- end of {Path(name).name}, part {i + 1} of {len(parts)}"
-               + (f": continue with {Path(names[i + 1]).name} -->" if i + 1 < len(parts) else ": the last part -->"))
-        text = "\n\n".join([head, intro, *listing, *(passage_block(p, file_models, file_env) for p in part), end]) + "\n"
+            listing = [
+                "Contents:\n"
+                + "\n".join(f"- `{Path(n).name}`: {_contents(ps)}" for n, ps in zip(names, parts, strict=True))
+            ]
+        end = (
+            f"<!-- end of {Path(name).name}: {len(passages)} passages from {pages} pages -->"
+            if len(parts) == 1
+            else f"<!-- end of {Path(name).name}, part {i + 1} of {len(parts)}"
+            + (f": continue with {Path(names[i + 1]).name} -->" if i + 1 < len(parts) else ": the last part -->")
+        )
+        text = (
+            "\n\n".join([head, intro, *listing, *(passage_block(p, file_models, file_env) for p in part), end]) + "\n"
+        )
         core.write_if_changed(root / name, text)
         chars += len(text)
     return {"parts": names, "passages": len(passages), "pages": pages, "chars": chars}
@@ -307,24 +357,38 @@ def _contents(passages: list[Passage]) -> str:
 
 # --- effort ---------------------------------------------------------------------------------------
 
+
 def effort_rows(pack: Path, rows: list[dict], cat: Catalogue) -> list[dict]:
     """One row per (model, environment) and distinct statement, from the effort facts of the
     classified pages, each with the addresses of the passages that state it."""
     facts = []
     for row in rows:
-        cls = classify.stored(pack, row)
+        cls = labels.stored(pack, row)
         if not cls.get("effort") or not (pack / row["file"]).exists():
             continue
         parsed = parse.parse((pack / row["file"]).read_text(), parse.model_names(cat.manifest, row["lab"]))
-        blocks = dict(zip(classify.block_hashes(row, parsed, cat.manifest), parsed.blocks, strict=True))
+        blocks = dict(zip(labels.block_hashes(row, parsed, cat.manifest), parsed.blocks, strict=True))
         for f in cls["effort"]:
             block = blocks.get(f["block"])
             model = cat.model(row["lab"], f["model"]) if f["model"] else ""
-            if not block or (model and model not in cat.names) or (f["environment"] and f["environment"] not in cat.environments):
+            if (
+                not block
+                or (model and model not in cat.names)
+                or (f["environment"] and f["environment"] not in cat.environments)
+            ):
                 continue  # text that has left the page, or a model or environment the catalogue doesn't list
-            facts.append({"lab": row["lab"], "model": model, "environment": f["environment"],
-                          "levels": f["levels"], "default": f["default"], "recommended": f["recommended"],
-                          "condition": f["condition"], "sources": [anchor(row, block.path)]})
+            facts.append(
+                {
+                    "lab": row["lab"],
+                    "model": model,
+                    "environment": f["environment"],
+                    "levels": f["levels"],
+                    "default": f["default"],
+                    "recommended": f["recommended"],
+                    "condition": f["condition"],
+                    "sources": [anchor(row, block.path)],
+                }
+            )
 
     values = ("levels", "default", "recommended")
 
@@ -335,12 +399,19 @@ def effort_rows(pack: Path, rows: list[dict], cat: Catalogue) -> list[dict]:
         if all(_levels(a[k]) == _levels(b[k]) for k in values):
             return True
         return a["condition"].lower() == b["condition"].lower() and all(
-            not a[k] or not b[k] or _levels(a[k]) == _levels(b[k]) for k in values)
+            not a[k] or not b[k] or _levels(a[k]) == _levels(b[k]) for k in values
+        )
 
     merged: list[dict] = []
     for f in sorted(facts, key=lambda f: -sum(bool(f[k]) for k in values)):
-        into = next((m for m in merged if (m["lab"], m["model"], m["environment"]) ==
-                     (f["lab"], f["model"], f["environment"]) and joins(m, f)), None)
+        into = next(
+            (
+                m
+                for m in merged
+                if (m["lab"], m["model"], m["environment"]) == (f["lab"], f["model"], f["environment"]) and joins(m, f)
+            ),
+            None,
+        )
         if into:
             for k in values:
                 into[k] = into[k] or f[k]
@@ -357,33 +428,41 @@ def _levels(value) -> object:
 
 
 def render_effort(rows: list[dict], cat: Catalogue, lab_names: dict[str, str], guidance: set[str]) -> str:
-    parts = ["# Reasoning effort levels\n",
-             "The levels each lab documents for its models, with the default and the level the lab says to start "
-             "from, where it says. Every cell is taken from the page linked under Source; an empty cell means the "
-             "lab's pages don't say. \"Anywhere\" is the API or no particular product. Before choosing a level, "
-             "read what the lab says about when to use each one: the file named under each lab.\n"]
+    intro = (
+        "The levels each lab documents for its models, with the default and the level the lab says to start "
+        "from, where it says. Every cell is taken from the page linked under Source; an empty cell means the "
+        "lab's pages don't say. \"Anywhere\" is the API or no particular product. Before choosing a level, "
+        "read what the lab says about when to use each one: the file named under each lab.\n"
+    )
+    parts = ["# Reasoning effort levels\n", intro]
     order = {m.id: i for i, m in enumerate(cat.manifest.models)}
     for lab in cat.manifest.labs:
-        mine = sorted((r for r in rows if r["lab"] == lab.id),
-                      key=lambda r: (order.get(r["model"], -1), r["environment"]))
+        mine = sorted(
+            (r for r in rows if r["lab"] == lab.id), key=lambda r: (order.get(r["model"], -1), r["environment"])
+        )
         if not mine:
             continue
         parts.append(f"\n## {lab.name}\n")
         if f"{lab.id}/effort.md" in guidance:
             parts.append(f"When to use each level: `skill/{lab.id}/effort.md`.\n")
-        parts.append("| Model | Where | Levels | Default | Start from | Condition | Source |\n|---|---|---|---|---|---|---|")
+        parts.append(
+            "| Model | Where | Levels | Default | Start from | Condition | Source |\n|---|---|---|---|---|---|---|"
+        )
         for r in mine:
             where = cat.environments[r["environment"]]["name"] if r["environment"] else "Anywhere"
             model = cat.names.get(r["model"], "All models") if r["model"] else "All models"
             sources = ", ".join(f"[{n}]({s})" for n, s in enumerate(r["sources"][:4], 1))
-            parts.append(f"| {core._cell(model)} | {core._cell(where)} | {core._cell(', '.join(r['levels'])) or ''} "
-                         f"| {core._cell(r['default'])} | {core._cell(r['recommended'])} | {core._cell(r['condition'])} "
-                         f"| {sources} |")
+            parts.append(
+                f"| {_cell(model)} | {_cell(where)} | {_cell(', '.join(r['levels'])) or ''} "
+                f"| {_cell(r['default'])} | {_cell(r['recommended'])} | {_cell(r['condition'])} "
+                f"| {sources} |"
+            )
         parts.append("")
     return "\n".join(parts) + "\n<!-- end of effort.md -->\n"
 
 
 # --- everything -----------------------------------------------------------------------------------
+
 
 def render(pack: Path, manifest: core.Manifest) -> dict:
     """Write every reading file, views/index.json, SKILL.md and the labs' INDEX.md files from what the
@@ -399,26 +478,27 @@ def render(pack: Path, manifest: core.Manifest) -> dict:
     used: dict[str, str] = {}  # what each page is used for, for the labs' indexes
     primary, sections = core.primary_guides(manifest), {}
     matched: set[str] = set()
-    labels: dict[str, dict[str, dict]] = {}
+    known: dict[str, dict[str, dict]] = {}  # each lab's labels, by block hash
     for row in rows:
         if not (pack / row["file"]).exists():
             continue
-        if row["lab"] not in labels:
-            labels[row["lab"]] = classify.lab_labels(pack / "classifications" / row["lab"], manifest)
-        page = page_passages(pack, row, cat, labels[row["lab"]])
+        if row["lab"] not in known:
+            known[row["lab"]] = labels.lab_labels(pack / "classifications" / row["lab"], manifest)
+        page = page_passages(pack, row, cat, known[row["lab"]])
         states.setdefault(row["lab"], {}).setdefault(page["state"], 0)
         states[row["lab"]][page["state"]] += 1
         matched |= page["overrides"]
         placed = 0
-        for view in files:
+        for view, view_files in files.items():
             for p in page[view]:
                 for rel in placements(p, cat, view):
-                    files[view].setdefault(rel, []).append(p)
+                    view_files.setdefault(rel, []).append(p)
                     placed += view == "skill"
         if (row["lab"], row["slug"]) in primary and page["state"] != "whole page":
             sections[f"{row['lab']}/{row['slug']}"] = page["sections"]
-        used[f"{row['lab']}/{row['slug']}"] = "; ".join(
-            ["reading files"] * bool(placed) + ["one task or feature"] * page["task"]) or "reference"
+        used[f"{row['lab']}/{row['slug']}"] = (
+            "; ".join(["reading files"] * bool(placed) + ["one task or feature"] * page["task"]) or "reference"
+        )
     root = pack / "views"
     own: dict[str, set] = {}  # a model's own guides: they open its file
     for p in manifest.pages:
@@ -431,45 +511,21 @@ def render(pack: Path, manifest: core.Manifest) -> dict:
             lab = rel.split("/")[0]
             first = own.get(rel.rsplit("/", 1)[1][:-3], set()) if "/models/" in rel else set()
             passages.sort(key=lambda p: (p.lab != lab, (p.lab, p.slug) not in first, rank[(p.lab, p.slug)], p.start))
-            # A lab that publishes a page at two addresses is quoted once. Copies that are marked for
-            # different models, environments or clients both stay, so that none loses its scope.
-            seen: set[tuple] = set()
-            passages = [p for p in passages if not (
-                (key := (p.text, *p.models, "@", *p.environments, "@", *p.client)) in seen or seen.add(key))]
             title, about = describe(rel, cat, lab_names)
-            written[f"{view}/{rel}"] = write_file(root / view, rel, title, about, passages, contents=view == "skill")
+            written[f"{view}/{rel}"] = write_file(root / view, rel, title, about, _once(passages), view == "skill")
     effort = effort_rows(pack, rows, cat)
-    core.write_if_changed(root / "effort.md", render_effort(
-        effort, cat, lab_names, {rel for rel in files["skill"] if rel.endswith("/effort.md")}))
-    keep = {root / part for key, entry in written.items() for part in
-            (f"{key.split('/')[0]}/{name}" for name in entry["parts"])} | {root / "effort.md", root / "index.json"}
-    for path in root.rglob("*"):
-        if path.is_file() and path not in keep:
-            path.unlink()
-    for folder in sorted((p for p in root.rglob("*") if p.is_dir()), reverse=True):
-        if not any(folder.iterdir()):
-            folder.rmdir()
-    ledger = discovery.read_ledger(pack)
-    pending = {}
-    for rec in ledger["records"].values():
-        if rec.get("review"):
-            pending[rec["lab"]] = pending.get(rec["lab"], 0) + 1
-    failing = core.failing_since(index)
-    labs = {}
-    for lab in manifest.labs:
-        has = sorted(k.split("/", 2)[2] for k in written if k.startswith(f"skill/{lab.id}/"))
-        state = states.get(lab.id, {})
-        labs[lab.id] = {
-            "name": lab.name, "files": has, "note": lab.notes,
-            "pages": sum(state.values()), "unclassified": state.get("whole page", 0) + state.get("left out", 0),
-            "partly": state.get("partly", 0),
-            "failing": sorted(what for what in failing if what.startswith(f"{lab.id}/")),
-            "pending": pending.get(lab.id, 0),
-            "coverage": coverage(lab, has, state, pending.get(lab.id, 0), failing),
-        }
+    core.write_if_changed(
+        root / "effort.md",
+        render_effort(effort, cat, lab_names, {rel for rel in files["skill"] if rel.endswith("/effort.md")}),
+    )
+    _prune(
+        root,
+        {root / key.split("/")[0] / name for key, entry in written.items() for name in entry["parts"]}
+        | {root / "effort.md", root / "index.json"},
+    )
     view_index = {
         "files": written,
-        "labs": labs,
+        "labs": _lab_summaries(pack, manifest, index, written, states),
         "models": {m.id: {"lab": m.lab, "name": m.name, "modality": m.modality} for m in manifest.models},
         "aliases": {key: model for (_, key), model in cat.alias.items()},
         "environments": {e: dict(info) for e, info in manifest.environments.items()},
@@ -484,9 +540,58 @@ def render(pack: Path, manifest: core.Manifest) -> dict:
     for row in index.get("pages", []):
         by_lab.setdefault(row["lab"], []).append(row)
     for lab in index.get("labs", []):
-        core.write_if_changed(pack / lab["id"] / "INDEX.md",
-                              render_lab_index(lab, by_lab.get(lab["id"], []), view_index))
+        core.write_if_changed(
+            pack / lab["id"] / "INDEX.md", render_lab_index(lab, by_lab.get(lab["id"], []), view_index)
+        )
     return view_index
+
+
+def _once(passages: list[Passage]) -> list[Passage]:
+    """A lab that publishes a page at two addresses is quoted once. Copies that are marked for
+    different models, environments or clients both stay, so that none loses its scope."""
+    seen: set[tuple] = set()
+    out = []
+    for p in passages:
+        key = (p.text, *p.models, "@", *p.environments, "@", *p.client)
+        if key not in seen:
+            seen.add(key)
+            out.append(p)
+    return out
+
+
+def _prune(root: Path, keep: set[Path]) -> None:
+    """Remove the files under `root` that this render didn't write, and the folders left empty."""
+    for path in root.rglob("*"):
+        if path.is_file() and path not in keep:
+            path.unlink()
+    for folder in sorted((p for p in root.rglob("*") if p.is_dir()), reverse=True):
+        if not any(folder.iterdir()):
+            folder.rmdir()
+
+
+def _lab_summaries(pack: Path, manifest: core.Manifest, index: dict, written: dict, states: dict) -> dict[str, dict]:
+    """Per lab: its reading files, how many of its pages are sorted, and what is failing or undecided."""
+    pending: dict[str, int] = {}
+    for rec in discovery.read_ledger(pack)["records"].values():
+        if rec.get("review"):
+            pending[rec["lab"]] = pending.get(rec["lab"], 0) + 1
+    failing = core.failing_since(index)
+    labs = {}
+    for lab in manifest.labs:
+        has = sorted(k.split("/", 2)[2] for k in written if k.startswith(f"skill/{lab.id}/"))
+        state = states.get(lab.id, {})
+        labs[lab.id] = {
+            "name": lab.name,
+            "files": has,
+            "note": lab.notes,
+            "pages": sum(state.values()),
+            "unclassified": state.get("whole page", 0) + state.get("left out", 0),
+            "partly": state.get("partly", 0),
+            "failing": sorted(what for what in failing if what.startswith(f"{lab.id}/")),
+            "pending": pending.get(lab.id, 0),
+            "coverage": coverage(lab, has, state, pending.get(lab.id, 0), failing),
+        }
+    return labs
 
 
 def coverage(lab: core.Lab, files: list[str], state: dict, pending: int, failing: dict) -> str:
@@ -522,74 +627,109 @@ def _link(view_index: dict, key: str) -> str:
 
 
 def render_skill(index: dict, view_index: dict) -> str:
-    c = core._cell
-    parts = [core.SKILL_HEAD.read_text().rstrip() + "\n",
-             "\n## Models\n\nRead the lab's general file and the model's file. A model that isn't listed, or a "
-             "product mode that picks the model for you, gets the lab's general file alone.\n\n"
-             "| Model | Id | General file | Model file |\n|---|---|---|---|\n"]
+    c = _cell
+    parts = [core.SKILL_HEAD.read_text().rstrip() + "\n"]
+    parts.append(
+        "\n## Models\n\nRead the lab's general file and the model's file. A model that isn't listed, or a "
+        "product mode that picks the model for you, gets the lab's general file alone.\n\n"
+        "| Model | Id | General file | Model file |\n|---|---|---|---|\n"
+    )
     for model_id, m in view_index["models"].items():
-        general = f"skill/{m['lab']}/general.md" if m["modality"] == "text" else f"skill/{m['lab']}/media/{m['modality']}.md"
-        parts.append(f"| {c(m['name'])} | `{model_id}` | {_link(view_index, general)} "
-                     f"| {_link(view_index, f'skill/{m['lab']}/models/{model_id}.md')} |\n")
-    other = sorted(k for k in view_index["files"] if k.startswith("skill/") and "/models/" in k
-                   and k.rsplit("/", 1)[1][:-3] not in view_index["models"])
+        general = (
+            f"skill/{m['lab']}/general.md" if m["modality"] == "text" else f"skill/{m['lab']}/media/{m['modality']}.md"
+        )
+        parts.append(
+            f"| {c(m['name'])} | `{model_id}` | {_link(view_index, general)} "
+            f"| {_link(view_index, f'skill/{m["lab"]}/models/{model_id}.md')} |\n"
+        )
+    other = sorted(
+        k
+        for k in view_index["files"]
+        if k.startswith("skill/") and "/models/" in k and k.rsplit("/", 1)[1][:-3] not in view_index["models"]
+    )
     if other:
-        parts.append("\nOther models with a file of their own (mostly earlier ones): "
-                     + ", ".join(f"`views/{k}`" for k in other) + ".\n")
-    parts.append("\n## Environments\n\nWhere the prompt runs. The file belongs to the product, whichever lab's "
-                 "model runs in it: for Claude Opus 5.5 in Antigravity, read Anthropic's general and model files "
-                 "and Antigravity's file.\n\n| Environment | Id | File |\n|---|---|---|\n")
+        parts.append(
+            "\nOther models with a file of their own (mostly earlier ones): "
+            + ", ".join(f"`views/{k}`" for k in other)
+            + ".\n"
+        )
+    parts.append(
+        "\n## Environments\n\nWhere the prompt runs. The file belongs to the product, whichever lab's "
+        "model runs in it: for Claude Opus 5.5 in Antigravity, read Anthropic's general and model files "
+        "and Antigravity's file.\n\n| Environment | Id | File |\n|---|---|---|\n"
+    )
     for env, info in view_index["environments"].items():
-        parts.append(f"| {c(info['name'])} | `{env}` | {_link(view_index, f'skill/{info['lab']}/environments/{env}.md')} |\n")
-    parts.append("\n## By kind of prompt\n\nRead the matching file as well when you are writing one of these. "
-                 "`-` means the lab publishes nothing for it beyond its general files.\n\n"
-                 "| Lab | System prompts | Instruction files and skills | Tool descriptions "
-                 "| Briefs for subagents and other agents | Image, video, audio |\n|---|---|---|---|---|---|\n")
+        parts.append(
+            f"| {c(info['name'])} | `{env}` | {_link(view_index, f'skill/{info["lab"]}/environments/{env}.md')} |\n"
+        )
+    parts.append(
+        "\n## By kind of prompt\n\nRead the matching file as well when you are writing one of these. "
+        "`-` means the lab publishes nothing for it beyond its general files.\n\n"
+        "| Lab | System prompts | Instruction files and skills | Tool descriptions "
+        "| Briefs for subagents and other agents | Image, video, audio |\n|---|---|---|---|---|---|\n"
+    )
     for lab_id, lab in view_index["labs"].items():
         media = [f for f in lab["files"] if f.startswith("media/")]
-        cells = [_link(view_index, f"skill/{lab_id}/{name}") for name in
-                 ("system-prompts.md", "instruction-files.md", "tool-descriptions.md", "delegation.md")]
+        cells = [
+            _link(view_index, f"skill/{lab_id}/{name}")
+            for name in ("system-prompts.md", "instruction-files.md", "tool-descriptions.md", "delegation.md")
+        ]
         cells.append("<br>".join(_link(view_index, f"skill/{lab_id}/{f}") for f in media) or "-")
         parts.append(f"| {c(lab['name'])} | {' | '.join(cells)} |\n")
-    parts.append("\n## Reasoning effort\n\n`views/effort.md` lists each model's levels, default and the lab's "
-                 "starting level, per environment. What each lab says about when to use which level is in:\n\n")
+    parts.append(
+        "\n## Reasoning effort\n\n`views/effort.md` lists each model's levels, default and the lab's "
+        "starting level, per environment. What each lab says about when to use which level is in:\n\n"
+    )
     for lab_id, lab in view_index["labs"].items():
         if "effort.md" in lab["files"]:
             parts.append(f"- {lab['name']}: {_link(view_index, f'skill/{lab_id}/effort.md')}\n")
     if index.get("aliases"):
         parts.append("\n## Product aliases\n\n| Alias | Currently | Source |\n|---|---|---|\n")
         for name, a in index["aliases"].items():
-            now = (f"picks the model for each request, usually `{a['value']}`: read no model file"
-                   if a.get("routed") else f"`{a['value']}`")
+            now = (
+                f"picks the model for each request, usually `{a['value']}`: read no model file"
+                if a.get("routed")
+                else f"`{a['value']}`"
+            )
             parts.append(f"| {c(a.get('description') or name)} | {now} | {a['source']} |\n")
-    parts.append("\n## Labs\n\nEach lab's index lists its reading files and its pages as downloaded "
-                 "(`<lab>/<page>.md`), unedited.\n\n| Lab | Index | Coverage | Note |\n|---|---|---|---|\n")
+    parts.append(
+        "\n## Labs\n\nEach lab's index lists its reading files and its pages as downloaded "
+        "(`<lab>/<page>.md`), unedited.\n\n| Lab | Index | Coverage | Note |\n|---|---|---|---|\n"
+    )
     for lab_id, lab in view_index["labs"].items():
         parts.append(f"| {c(lab['name'])} | `{lab_id}/INDEX.md` | {c(lab['coverage'])} | {c(lab['note']) or '-'} |\n")
     return "".join(parts)
 
 
 def render_lab_index(lab: dict, pages: list[dict], view_index: dict) -> str:
-    c = core._cell
+    c = _cell
     info = view_index["labs"].get(lab["id"], {})
     parts = [f"# {lab['name']}: index\n\n", f"Coverage: {info.get('coverage', '')}.\n"]
     if lab.get("notes"):
         parts.append(f"\n{lab['notes']}\n")
     if info.get("files"):
-        parts.append("\n## Reading files\n\nPassages of the pages below, sorted by what they apply to "
-                     "(see `SKILL.md`).\n\n| File | Passages | From pages | Size |\n|---|---|---|---|\n")
+        parts.append(
+            "\n## Reading files\n\nPassages of the pages below, sorted by what they apply to "
+            "(see `SKILL.md`).\n\n| File | Passages | From pages | Size |\n|---|---|---|---|\n"
+        )
         for name in info["files"]:
             entry = view_index["files"][f"skill/{lab['id']}/{name}"]
-            parts.append(f"| `../views/skill/{lab['id']}/{name}` | {entry['passages']} | {entry['pages']} "
-                         f"| ~{_tokens(entry['chars'])} tokens |\n")
-    parts.append("\n## Pages\n\nThe lab's pages as downloaded, unedited. \"One task or feature\" marks a page "
-                 "with guidance for a particular job, such as a use-case guide or one product feature: the "
-                 "reading files leave it out, so open the page when it matches what you are writing. "
-                 "\"Reference\" pages hold no prompting guidance.\n\n"
-                 "| File | Title | Used for | Kind | Models | Surfaces | Fetched |\n|---|---|---|---|---|---|---|\n")
+            parts.append(
+                f"| `../views/skill/{lab['id']}/{name}` | {entry['passages']} | {entry['pages']} "
+                f"| ~{_tokens(entry['chars'])} tokens |\n"
+            )
+    parts.append(
+        '\n## Pages\n\nThe lab\'s pages as downloaded, unedited. "One task or feature" marks a page '
+        "with guidance for a particular job, such as a use-case guide or one product feature: the "
+        "reading files leave it out, so open the page when it matches what you are writing. "
+        '"Reference" pages hold no prompting guidance.\n\n'
+        "| File | Title | Used for | Kind | Models | Surfaces | Fetched |\n|---|---|---|---|---|---|---|\n"
+    )
     for p in pages:
         stale = " (stale)" if p.get("stale") else ""
         used = view_index["pages"].get(f"{p['lab']}/{p['slug']}", "")
-        parts.append(f"| `{p['slug']}.md` | {c(p['title'])} | {used} | {p['kind']} | {', '.join(p['models']) or 'all'} "
-                     f"| {', '.join(p['surfaces']) or 'any'} | {p['fetched_at'][:10]}{stale} |\n")
+        parts.append(
+            f"| `{p['slug']}.md` | {c(p['title'])} | {used} | {p['kind']} | {', '.join(p['models']) or 'all'} "
+            f"| {', '.join(p['surfaces']) or 'any'} | {p['fetched_at'][:10]}{stale} |\n"
+        )
     return "".join(parts)

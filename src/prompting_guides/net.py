@@ -3,6 +3,7 @@
 import gzip
 import hashlib
 import logging
+import os
 import threading
 import time
 import urllib.error
@@ -47,8 +48,11 @@ def _decode(body: bytes, encoding: str) -> bytes:
 
 def get(url: str, *, etag: str = "", modified: str = "", timeout: float = 30, sleep=time.sleep) -> Response:
     """One GET. 429 and 5xx are retried after a pause (the server's Retry-After when it gives one)."""
-    headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip",
-               "Accept": "text/markdown, text/plain;q=0.9, text/html;q=0.8, */*;q=0.5"}
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Accept-Encoding": "gzip",
+        "Accept": "text/markdown, text/plain;q=0.9, text/html;q=0.8, */*;q=0.5",
+    }
     if etag:
         headers["If-None-Match"] = etag
     if modified:
@@ -72,8 +76,11 @@ def get(url: str, *, etag: str = "", modified: str = "", timeout: float = 30, sl
 
 
 def validators(resp: Response) -> dict:
-    return {k: v for k, v in (("etag", resp.headers.get("etag", "")),
-                              ("modified", resp.headers.get("last-modified", ""))) if v}
+    return {
+        k: v
+        for k, v in (("etag", resp.headers.get("etag", "")), ("modified", resp.headers.get("last-modified", "")))
+        if v
+    }
 
 
 class Fetcher:
@@ -90,11 +97,11 @@ class Fetcher:
     one.
     """
 
-    def __init__(self, state: dict | None = None, cache_dir: Path | None = None):
+    def __init__(self, state: dict | None = None, cache_dir: Path | None = None, json_pages: dict | None = None):
         state = state if state is not None else {}
         self.resources: dict = state.setdefault("resources", {})
         self.cache_dir = cache_dir
-        self.json_pages: dict = {}  # the manifest's [discovery.json_pages], set by core.refresh
+        self.json_pages: dict = json_pages or {}  # the manifest's [discovery.json_pages], for `pages.get_page`
         self._seen: dict[str, tuple[Response, str]] = {}
         self._lock = threading.Lock()
 
@@ -134,7 +141,12 @@ class Fetcher:
             return Response(200, resp.body, resp.headers, changed=False)
         if cache:
             cache.parent.mkdir(parents=True, exist_ok=True)
-            cache.write_bytes(resp.body)
-            self.resources[url] = self.resources.get(url, {}) | {
-                "etag": "", "modified": "", "content_type": resp.content_type} | validators(resp)
+            tmp = cache.with_name(f".{cache.name}.tmp")
+            tmp.write_bytes(resp.body)
+            os.replace(tmp, cache)
+            self.resources[url] = (
+                self.resources.get(url, {})
+                | {"etag": "", "modified": "", "content_type": resp.content_type}
+                | validators(resp)
+            )
         return resp

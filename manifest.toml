@@ -81,7 +81,7 @@ grok-build = { lab = "xai", name = "Grok Build" }
 muse-code = { lab = "meta", name = "Muse Code" }
 
 # --- Classification ------------------------------------------------------------------------------
-# The one step that calls a model (classify.py). It decides the discovery candidates the rules
+# The one step that calls a model. It decides the discovery candidates the rules
 # above leave open, and labels each page's blocks by use, model and environment. The fast model
 # labels a page twice, and the frontier model decides the blocks on which the two runs differ. The
 # primary guides (each lab's general and model guides) are labelled by the frontier model, twice,
