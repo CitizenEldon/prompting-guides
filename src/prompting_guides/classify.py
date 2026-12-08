@@ -792,8 +792,10 @@ EFFORT_MENTION = re.compile(
     re.I)
 
 
-def wants_effort(labels, text: str) -> bool:
-    return any("effort" in label["use"] for label in labels) or bool(EFFORT_MENTION.search(text))
+def wants_effort(j: "Job") -> bool:
+    """Also a page that stated a level before: it is asked again when its text changes."""
+    return (any("effort" in label["use"] for label in j.labels.values()) or bool(EFFORT_MENTION.search(j.text))
+            or bool(j.old.get("effort")))
 
 
 def effort_facts(parsed: parse.Parsed, hashes: list[str], facts: list[dict]) -> list[dict]:
@@ -993,7 +995,7 @@ def effort_pages(jobs: list[Job], pack: Path, manifest: core.Manifest, model: Mo
     listed = {m.id for m in manifest.models} | {""}
     alias = {(m.lab, _key(name)): m.id for m in manifest.models for name in (m.id, *m.aliases)}
     also = {lab: known_models(pack, lab) for lab in {j.row["lab"] for j in jobs}}
-    asking = [j for j in jobs if not j.error and not j.missing and wants_effort(j.labels.values(), j.text)
+    asking = [j for j in jobs if not j.error and not j.missing and wants_effort(j)
               and (j.old.get("effort_policy") != pol or j.old.get("effort_sha") != j.row["sha256"])]
     by_name = {j.name: j for j in asking}
 
@@ -1063,7 +1065,7 @@ def classify_changed(pack: Path, manifest: core.Manifest, model: Model | None, o
     def due(j: Job) -> bool:
         if j.missing or set(j.old.get("labels", {})) != set(j.hashes):
             return True
-        return wants_effort(j.labels.values(), j.text) and (
+        return wants_effort(j) and (
             j.old.get("effort_policy") != effort_pol or j.old.get("effort_sha") != j.row["sha256"])
 
     chosen = [j for j in jobs if (not only or j.row["lab"] in only or j.name in only)]
@@ -1105,7 +1107,7 @@ def classify_changed(pack: Path, manifest: core.Manifest, model: Model | None, o
         if not j.missing and j.error != "waiting to be tried again":  # else its earlier answers stand
             if j.name in facts:
                 effort = {"effort_policy": effort_pol, "effort_sha": j.row["sha256"], "effort": facts[j.name]}
-            elif not wants_effort(j.labels.values(), j.text):
+            elif not wants_effort(j):
                 effort = {"effort_policy": "", "effort_sha": "", "effort": []}
             else:  # asked before and still current, or the question failed this time
                 effort = {"effort_policy": j.old.get("effort_policy", ""), "effort_sha": j.old.get("effort_sha", ""),
