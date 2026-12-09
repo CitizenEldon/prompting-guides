@@ -476,27 +476,36 @@ def seed_decisions(pack: Path) -> None:
         if not (rec.get("by", "").startswith("model") or rec.get("by") in ("gone", "copy")):
             continue
         mine = ledger["records"].get(key)
-        # A newer install's decision replaces the one an older install brought.
-        if mine is None or not mine.get("by") or rec.get("at", "") > mine.get("at", ""):
-            ledger["records"][key] = {k: v for k, v in rec.items() if k not in ("review", "review_since", "asked")}
-            if mine and mine.get("slug"):
-                ledger["records"][key]["slug"] = mine["slug"]  # the file name its page already has
+        shipped = {k: v for k, v in rec.items() if k not in ("review", "review_since", "asked")}
+        if mine is None:
+            ledger["records"][key] = shipped
             continue
-        if (mine["decision"], mine["by"], mine.get("at")) != (rec["decision"], rec["by"], rec.get("at")):
+        theirs = rec.get("found", {}).get("pages", [])
+        seen = {r.rsplit(":", 1)[0] for r in theirs}
+        here = {r.rsplit(":", 1)[0] for r in mine.get("found", {}).get("pages", [])}
+        # What this machine lists that the builder didn't, once the pack's pages are in: a new
+        # referrer, or another title or description.
+        news = TITLE_CHANGED if mine.get("basis", rec.get("basis")) != rec.get("basis") else ""
+        news = news or (NEWLY_LINKED if not here <= seen else "")
+        if not mine.get("by") or (rec["by"].startswith("model") and rec.get("at", "") > mine.get("at", "")):
+            # Undecided here, or a newer install's model decision replaces an older install's.
+            if rec["by"] == "gone" and news:
+                continue  # listed differently here: the address may answer, so it stays open
+            ledger["records"][key] = shipped | {k: mine[k] for k in ("slug", "found", "basis", "title") if k in mine}
+            mine = ledger["records"][key]
+        elif (mine["decision"], mine["by"], mine.get("at")) != (rec["decision"], rec["by"], rec.get("at")):
             continue  # decided again on this machine
         # The seed's decision was made knowing the builder's links to the address and its title.
         # While this pack is still fetching the pages that hold them, `update` would take each link
-        # for a new one, and a link text met first for the title; so the builder's count as known.
-        # Discovery then replaces the list with this pack's own links.
-        theirs = rec.get("found", {}).get("pages", [])
-        seen = {r.rsplit(":", 1)[0] for r in theirs}
+        # for a new one, and a link text met first for the title; so the builder's count as known,
+        # and a flag stands only for what this machine still lists differently.
         found = mine.setdefault("found", {"indexes": [], "pages": []})
-        here = {r.rsplit(":", 1)[0] for r in found["pages"]}
         found["pages"] = found["pages"] + [r for r in theirs if r.rsplit(":", 1)[0] not in here]
-        if mine.get("review") == NEWLY_LINKED and here <= seen:
-            _settle(mine)
-        elif mine.get("review") == TITLE_CHANGED:
-            mine.update(title=rec.get("title", ""), basis=rec.get("basis"))
+        if news:
+            if mine.get("review") != news:
+                mine["review"] = news
+            mine.setdefault("review_since", core.now_iso())
+        elif mine.get("review") in (NEWLY_LINKED, TITLE_CHANGED):
             _settle(mine)
     write_ledger(pack, ledger)
 

@@ -504,6 +504,8 @@ def watch(
                 discovery.seed_decisions(pack)
             latest = refresh(grew, pack, manifest, progress=progress, fetcher=fetcher, decide=decide)
             report += latest
+        if not model:
+            discovery.seed_decisions(pack)  # with every page in: what still differs stays flagged
         if full:
             state["last_full"] = core.now_iso()
     # A page the model couldn't sort is tried again a day later, not on every pass.
