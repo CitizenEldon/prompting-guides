@@ -39,7 +39,7 @@ Adding a lab or page means one line in `manifest.toml`; pull requests are welcom
 
   The pack is its own local Git repository, so every change a lab makes is a commit. It is never pushed.
 - The **watcher**, LaunchAgent `local.prompting-guides.watch`, runs hourly:
-  - It polls each lab's signals and indexes. A changed signal re-checks every page of that lab; a changed index only adds the pages it newly lists.
+  - It polls each lab's signals and indexes. A changed signal re-checks every page of that lab; a changed index runs discovery and downloads only the pages it newly lists, without re-checking the others.
   - Once a day it checks every page.
   - Requests are conditional wherever the server supports it, so an unchanged page isn't downloaded again; 429 and 5xx responses are retried.
   - A page that fails to download keeps its last copy and is tried again every hour. The same applies when the response is not the page itself: an HTML shell where the lab publishes Markdown, a sign-in or error page, or a body that has lost most of its headings. To accept such a response as the page, delete the pack's copy. A page is removed only when its URL returns 404 or 410, when an index that was read successfully no longer lists it, or when its lab leaves the manifest.
