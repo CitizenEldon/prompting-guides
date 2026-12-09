@@ -491,15 +491,18 @@ def watch(
     if modes:
         decide = discovery.decider(manifest, model, fetcher) if model else None
         report = refresh(modes, pack, manifest, progress=progress, fetcher=fetcher, decide=decide)
-        # Without a model, a decision that came with the tool takes effect only once a page in the
-        # pack links to its address: follow the links of the pages just fetched until none is new.
+        # Discovery reads the pages before they are fetched, so the links of a new or changed page
+        # count from the next round: repeat it for those labs until no page is new, so that the
+        # ledger holds every link the pack's pages contain. (Without a model, a decision that came
+        # with the tool also takes effect only once a page in the pack links to its address.)
         latest = report
         for _ in range(10):
-            grew = {r["lab"]: "new" for r in latest if r["status"] == "new"}
-            if model or not grew:
+            grew = {r["lab"]: "new" for r in latest if r["status"] in ("new", "changed")}
+            if not grew:
                 break
-            discovery.seed_decisions(pack)
-            latest = refresh(grew, pack, manifest, progress=progress, fetcher=fetcher)
+            if not model:
+                discovery.seed_decisions(pack)
+            latest = refresh(grew, pack, manifest, progress=progress, fetcher=fetcher, decide=decide)
             report += latest
         if full:
             state["last_full"] = core.now_iso()
