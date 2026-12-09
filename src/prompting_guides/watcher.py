@@ -486,9 +486,9 @@ def watch(
     else:
         modes = {name.split("/")[0]: "new" for name in core.failing_since(core.read_index(pack))} | changed
     report = []
+    if not model:
+        discovery.seed_decisions(pack)
     if modes:
-        if not model:
-            discovery.seed_decisions(pack)
         decide = discovery.decider(manifest, model, fetcher) if model else None
         report = refresh(modes, pack, manifest, progress=progress, fetcher=fetcher, decide=decide)
         # Without a model, a decision that came with the tool takes effect only once a page in the

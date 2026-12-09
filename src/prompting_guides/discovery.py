@@ -29,6 +29,7 @@ SITEMAP_LOC = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>")
 FEED_ITEM = re.compile(r"<item\b.*?</item>", re.DOTALL)
 HREF = re.compile(r"""\]\(\s*<?([^)\s>]+)|\bhref=["']([^"']+)["']""")
 MAX_REFERRERS = 20
+NEWLY_LINKED = "newly linked from a page in the pack"
 
 DECIDE_PROMPT = """\
 You are deciding which of an AI lab's documentation pages belong in an offline library of the \
@@ -350,7 +351,7 @@ def update(
             rec["review"] = (
                 "title or description changed"
                 if changed
-                else "newly linked from a page in the pack"
+                else NEWLY_LINKED
                 if newly_linked
                 else "the lab's model list changed"
             )
@@ -474,9 +475,25 @@ def seed_decisions(pack: Path) -> None:
     for lab, lab_state in seed.get("labs", {}).items():
         ledger["labs"].setdefault(lab, lab_state)
     for key, rec in seed["records"].items():
+        if not rec.get("by", "").startswith("model"):
+            continue
         mine = ledger["records"].get(key)
-        if rec.get("by", "").startswith("model") and (mine is None or not mine.get("by")):
+        if mine is None or not mine.get("by"):
             ledger["records"][key] = {k: v for k, v in rec.items() if k not in ("review", "review_since", "asked")}
+            continue
+        if (mine["decision"], mine["by"], mine.get("at")) != (rec["decision"], rec["by"], rec.get("at")):
+            continue  # decided again on this machine
+        # The seed's decision was made knowing the builder's links to the address. While this pack is
+        # still fetching the pages that hold them, `update` would take each one for a new link, so
+        # they count as known; discovery then replaces the list with this pack's own links.
+        theirs = rec.get("found", {}).get("pages", [])
+        seen = {r.rsplit(":", 1)[0] for r in theirs}
+        found = mine.setdefault("found", {"indexes": [], "pages": []})
+        here = {r.rsplit(":", 1)[0] for r in found["pages"]}
+        found["pages"] = found["pages"] + [r for r in theirs if r.rsplit(":", 1)[0] not in here]
+        # An earlier version flagged those links as new: the flag stands only for a link the seed lacks.
+        if mine.get("review") == NEWLY_LINKED and here <= seen:
+            _settle(mine)
     write_ledger(pack, ledger)
 
 
