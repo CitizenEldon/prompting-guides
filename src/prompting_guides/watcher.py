@@ -484,7 +484,13 @@ def watch(
     if full:
         modes = {lab.id: "all" for lab in manifest.labs}
     else:
-        modes = {name.split("/")[0]: "new" for name in core.failing_since(core.read_index(pack))} | changed
+        index = core.read_index(pack)
+        modes = {name.split("/")[0]: "new" for name in core.failing_since(index)} | changed
+        # A new catalogue can arrive after the lab's release signal has already been seen.
+        for lab in manifest.labs:
+            previous = [m for m in index.get("models", []) if m["lab"] == lab.id]
+            if previous != [asdict(m) for m in manifest.models if m.lab == lab.id]:
+                modes[lab.id] = "all"
     report = []
     if not model:
         discovery.seed_decisions(pack)

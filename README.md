@@ -4,7 +4,7 @@ Downloads AI labs' official prompting guides word for word, keeps the copies up 
 
 Adding a lab or page means one line in `manifest.toml`; pull requests are welcome.
 
-**What it covers (2026-12-08):** Anthropic, OpenAI, Google, xAI, Meta, Alibaba Qwen, Moonshot (Kimi), Z.ai (GLM), DeepSeek, MiniMax, Black Forest Labs (FLUX) and ElevenLabs. The manifest lists about 150 pages. Classification adds about 410 more that the labs' indexes and pages link to. They include general guides, model pages, reasoning-effort guidance, agent environments (Claude Code, Codex, Antigravity, Gemini CLI, Grok Build, Muse Code), chat apps, and image, video and audio prompting. Where a lab has no prompting guide, the index says so and lists its closest official pages.
+**What it covers (2026-12-13):** Anthropic, OpenAI, Google, xAI, Meta, Alibaba Qwen, Moonshot (Kimi), Z.ai (GLM), DeepSeek, MiniMax, Black Forest Labs (FLUX) and ElevenLabs. The manifest lists 155 pages. Discovery adds 435 more from the labs' indexes and links. They include general guides, model pages, reasoning-effort guidance, agent environments (Claude Code, Codex, Antigravity, Gemini CLI, Grok Build, Muse Code), chat apps, and image, video and audio prompting. Where a lab has no prompting guide, the index says so and lists its closest official pages.
 
 **Not included:**
 - Runway and Midjourney: their help centres block scripted downloads.
@@ -39,14 +39,14 @@ Adding a lab or page means one line in `manifest.toml`; pull requests are welcom
 
   The pack is its own local Git repository, so every change a lab makes is a commit. It is never pushed.
 - The **watcher**, LaunchAgent `local.prompting-guides.watch`, runs hourly:
-  - It polls each lab's signals and indexes. A changed signal re-checks every page of that lab; a changed index runs discovery and downloads only the pages it newly lists, without re-checking the others.
+  - It polls each lab's signals and indexes. When a signal or the lab’s model catalog in the manifest changes, the watcher checks every page from that lab. When only the index changes, it runs discovery and fetches new pages and any pages that previously failed.
   - Once a day it checks every page.
   - Requests are conditional wherever the server supports it, so an unchanged page isn't downloaded again; 429 and 5xx responses are retried.
   - A page that fails to download keeps its last copy and is tried again every hour. The same applies when the response is not the page itself: an HTML shell where the lab publishes Markdown, a sign-in or error page, or a body that has lost most of its headings. To accept such a response as the page, delete the pack's copy. A page is removed only when its URL returns 404 or 410, when an index that was read successfully no longer lists it, or when its lab leaves the manifest.
   - Within a lab, a page whose text is identical to another's is kept once, as the copy the manifest lists; the ledger records the other.
   - New and changed text is labelled, and the reading files are rendered again. Text that has no label yet stays out of them until it has one, except in a page the manifest lists that has no label at all, which appears whole.
   - Changes are committed in the pack. A macOS notification reports new pages and alias changes. Separate notifications report a model the manifest doesn't list, a changed effort level, a section of a primary guide that left the reading files, a ruling that matches no block, and anything that has been failing, undecided or unlabelled for over a day.
-  - Lines such as "Updated: 5 minutes ago" and image addresses are ignored when deciding whether a page changed.
+  - The watcher ignores relative update times (such as "Updated: 5 minutes ago"), image addresses and numbered tab links (`#tab-panel-123`) when comparing downloads and matching saved labels to blocks.
 
 Codex, Muse and Antigravity read `~/.agents/skills` directly. `install` links the pack into `~/.claude/skills`, `~/.grok/skills` and `~/.gemini/config/skills`.
 
@@ -64,7 +64,7 @@ uv sync
 .venv/bin/prompting-guides classify [--batch] [openai | openai/subagents]
 .venv/bin/prompting-guides blocks openai/subagents
 .venv/bin/prompting-guides render
-.venv/bin/prompting-guides target --model gpt-6.2-astra --env codex [--kind system]
+.venv/bin/prompting-guides target --model gpt-6.3-astra --env codex [--kind system]
 .venv/bin/prompting-guides status
 .venv/bin/prompting-guides uninstall    # stop the watcher, remove links; the pack stays
 uv run pytest -q
@@ -94,4 +94,4 @@ The code is under the MIT licence. The guides belong to their labs: this reposit
 
 ## Used by
 
-[Bitfluent](https://github.com/CitizenEldon/bitfluent), a Mac app that rewrites prompts for the model they go to, embeds this package to install and update its own copy of the pack, or uses the shared one at `~/.agents/skills/prompting-guides` when it exists. An embedding app can ship its builder's `ledger.json` and `classifications/` in `seed/` beside the manifest. A machine without a key then uses those answers for every page whose text matches, in place of the answers an earlier version brought. A shipped decision is the model's decision on an address, or a record that the address is gone or holds the same text as another page. It applies only once a page in the pack links to that address. It fills an address this machine has not decided, and a shipped model decision also replaces any decision for the same address that is dated earlier. Links, titles and descriptions that the builder's pack recorded don't reopen a shipped decision. A difference the builder's pack didn't record, either another title or description or another page linking to the address, leaves the shipped decision applied but flags the address for review. A shipped "gone" isn't applied at all to an address with such a difference, which stays undecided.
+[Bitfluent](https://github.com/CitizenEldon/bitfluent), a Mac app that rewrites prompts for the model they go to, embeds this package to install and update its own copy of the pack, or uses the shared one at `~/.agents/skills/prompting-guides` when it exists. An embedding app can ship its builder's `ledger.json` and `classifications/` in `seed/` beside the manifest. A machine without a key then uses those answers for every page whose text matches, in place of the answers an earlier version brought. A shipped decision is the model's decision on an address, or a record that the address is gone or holds the same text as another page. It applies only once a page in the pack links to that address. It fills an address this machine has not decided, and a shipped model decision also replaces any decision for the same address that is dated earlier. Links, titles and descriptions that the builder's pack recorded don't reopen a shipped decision. A difference the builder's pack didn't record, either another title or description or another page linking to the address, leaves the shipped decision applied but flags the address for review. A shipped "gone" isn't applied at all to an address with such a difference, which stays undecided. If only the model list changed, a matching shipped decision clears the review flag when the builder and the app list the same model IDs for the lab and the builder has no pending review for that address.

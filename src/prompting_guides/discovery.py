@@ -31,6 +31,7 @@ HREF = re.compile(r"""\]\(\s*<?([^)\s>]+)|\bhref=["']([^"']+)["']""")
 MAX_REFERRERS = 20
 NEWLY_LINKED = "newly linked from a page in the pack"
 TITLE_CHANGED = "title or description changed"
+MODELS_CHANGED = "the lab's model list changed"
 
 DECIDE_PROMPT = """\
 You are deciding which of an AI lab's documentation pages belong in an offline library of the \
@@ -349,9 +350,7 @@ def update(
             rec.update(decision="pending", reason="", by="", at=now, review="new", review_since=now)
         elif rec["by"] and (changed or newly_linked or models_changed):
             # The earlier decision stays in force until the page is decided again.
-            rec["review"] = (
-                TITLE_CHANGED if changed else NEWLY_LINKED if newly_linked else "the lab's model list changed"
-            )
+            rec["review"] = TITLE_CHANGED if changed else NEWLY_LINKED if newly_linked else MODELS_CHANGED
             rec.setdefault("review_since", now)
         if rec.get("review"):
             pending.append(key)
@@ -507,6 +506,12 @@ def seed_decisions(pack: Path) -> None:
             mine.setdefault("review_since", core.now_iso())
         elif mine.get("review") in (NEWLY_LINKED, TITLE_CHANGED):
             _settle(mine)
+        elif mine.get("review") == MODELS_CHANGED and not rec.get("review"):
+            # On upgrade, discovery saw the new catalogue after importing the builder's decision.
+            lab = rec["lab"]
+            models = seed.get("labs", {}).get(lab, {}).get("models")
+            if models is not None and ledger["labs"].get(lab, {}).get("models") == models:
+                _settle(mine)
     write_ledger(pack, ledger)
 
 

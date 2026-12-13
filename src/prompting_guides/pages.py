@@ -201,5 +201,10 @@ IMAGE_URL = re.compile(r"(!\[[^\]]*\]\()[^)\s]+(\))")
 TAB_ANCHOR = re.compile(r"\(#tab-panel-\d+\)")  # renumbered whenever antigravity.google is rebuilt
 
 
+def stable_text(text: str) -> str:
+    """Ignore the same incidental changes when comparing pages and matching block labels."""
+    return VOLATILE.sub("", TAB_ANCHOR.sub("()", IMAGE_URL.sub(r"\1\2", text)))
+
+
 def content_hash(text: str) -> str:
-    return hashlib.sha256(VOLATILE.sub("", TAB_ANCHOR.sub("()", IMAGE_URL.sub(r"\1\2", text))).encode()).hexdigest()
+    return hashlib.sha256(stable_text(text).encode()).hexdigest()

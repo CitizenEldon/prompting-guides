@@ -27,7 +27,7 @@ value = "gpt-6.2-sol"
 description = "OpenAI API \"latest model\" (developers.openai.com)"
 url = "https://developers.openai.com/api/docs/guides/latest-model.md"
 pattern = 'latestModelInfo:\s*\n\s*model:\s*(\S+)'
-value = "gpt-6.2-astra"
+value = "gpt-6.3-astra"
 
 [alias.gemini-app-auto]
 description = "Gemini app \"Auto\""
@@ -175,6 +175,7 @@ pages = [
   { slug = "prompting", title = "Prompting", url = "https://developers.openai.com/api/docs/guides/prompting.md" },
   { slug = "reasoning", title = "Reasoning models", url = "https://developers.openai.com/api/docs/guides/reasoning.md", kind = "effort" },
   { slug = "reasoning-best-practices", title = "Reasoning best practices", url = "https://developers.openai.com/api/docs/guides/reasoning-best-practices.md", kind = "effort" },
+  { slug = "gpt-6.3-astra", title = "Using GPT-6.3", url = "https://developers.openai.com/api/docs/guides/latest-model/gpt-6.3-astra.md", kind = "model", models = ["gpt-6.3-astra"] },
   { slug = "using-gpt-6-2", title = "Using GPT-6.2", url = "https://developers.openai.com/api/docs/guides/latest-model/gpt-6.2-astra.md", kind = "model", models = ["gpt-6.2-astra", "gpt-6.2-sol"] },
   { slug = "using-gpt-6", title = "Using GPT-6", url = "https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra.md", kind = "model", models = ["gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra"] },
   { slug = "prompt-guidance-gpt-5p6", title = "Prompting guidance for GPT-5.6 Sol", url = "https://developers.openai.com/api/docs/guides/prompt-guidance-gpt-5p6.md", kind = "model", models = ["gpt-5.6-sol"] },
@@ -196,8 +197,11 @@ pages = [
   { slug = "chatgpt-image-generation", title = "Image generation in ChatGPT", url = "https://learn.chatgpt.com/docs/image-generation.md", kind = "image", surfaces = ["chatgpt", "chatgpt-work"] },
 ]
 models = [
-  { id = "gpt-6.2-astra", name = "GPT-6.2 Astra", aliases = ["astra"] },
+  { id = "gpt-6.3-astra", name = "GPT-6.3 Astra", aliases = ["astra", "6.3 Astra", "Astra 6.3"] },
+  { id = "gpt-6.2-astra", name = "GPT-6.2 Astra", aliases = ["6.2 Astra", "Astra 6.2"] },
   { id = "gpt-6.2-sol", name = "GPT-6.2 Sol", aliases = ["sol", "chatgpt latest"] },
+  { id = "gpt-6.1-terra", name = "GPT-6.1 Terra" },
+  { id = "gpt-6-luna", name = "GPT-6 Luna" },
   { id = "gpt-6-sol", name = "GPT-6 Sol" },
   { id = "gpt-5.6-sol", name = "GPT-5.6 Sol" },
 ]

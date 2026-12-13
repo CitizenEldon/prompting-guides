@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import core, parse
+from . import core, pages, parse
 
 DROPPED = (["lookup"], ["task"])  # the uses that keep a block out of the reading files
 FIELDS = ("use", "models", "environments", "modality")
@@ -89,7 +89,8 @@ def block_hashes(row: dict, parsed: parse.Parsed, manifest: core.Manifest) -> li
     for b in parsed.blocks:
         scope = [*page, list(b.client), b.label, [h for h in b.path if named(h)]]
         text = "\n".join(line.rstrip() for line in b.text(parsed.lines).split("\n"))
-        out.append(hashlib.sha256(json.dumps([text, scope], ensure_ascii=False).encode()).hexdigest()[:16])
+        payload = json.dumps([pages.stable_text(text), scope], ensure_ascii=False)
+        out.append(hashlib.sha256(payload.encode()).hexdigest()[:16])
     return out
 
 
