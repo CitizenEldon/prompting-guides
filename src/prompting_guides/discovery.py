@@ -553,6 +553,11 @@ def _outline(cand: Candidate, fetcher: Fetcher) -> str:
     return f"Headings:\n{heads}\n\nOpening text:\n{text[:OUTLINE_CHARS]}"
 
 
+def review_due(rec: dict, day_ago: str) -> bool:
+    """Retry an unanswered review after a day, even if the lab has published nothing since."""
+    return bool(rec.get("review")) and rec.get("asked", "") <= day_ago
+
+
 def decider(manifest: core.Manifest, model: Client, fetcher: Fetcher):
     """The `decide` callback for `watcher.refresh`: asks the model about a lab's undecided
     candidates, with the lab's whole listing in view, and reads the pages whose titles don't settle
@@ -563,7 +568,7 @@ def decider(manifest: core.Manifest, model: Client, fetcher: Fetcher):
         # A candidate the model was asked about and couldn't settle (its page didn't load, or the
         # answer left it out) is asked about again a day later, not on every pass.
         day_ago = (datetime.now(UTC) - timedelta(hours=24)).isoformat(timespec="seconds")
-        pending = [k for k in pending if ledger["records"][k].get("asked", "") <= day_ago]
+        pending = [k for k in pending if review_due(ledger["records"][k], day_ago)]
         if not pending:
             return
         for key in pending:

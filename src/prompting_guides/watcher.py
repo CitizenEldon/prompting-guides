@@ -334,22 +334,31 @@ def commit(pack: Path, report: list[dict]) -> str:
 
 
 def notify(title: str, message: str) -> None:
-    script = f"display notification {json.dumps(message[:220])} with title {json.dumps(title)}"
+    script = f"display notification {json.dumps(message, ensure_ascii=False)} with title {json.dumps(title)}"
     subprocess.run(["osascript", "-e", script], capture_output=True, check=False)
 
 
-def stale_notice(index: dict, state: dict, also: dict[str, str] | None = None) -> str:
-    """One line naming what has failed to update for over a day, each reported once per failure;
-    '' when there is nothing new to report. `also`: other things that are waiting, with since when."""
-    told = state["notified"].setdefault("stale", [])
-    limit = (datetime.now(UTC) - STALE_NOTICE_AFTER).isoformat(timespec="seconds")
-    stale = core.failing_since(index) | (also or {})
-    told[:] = [k for k in told if k in stale]  # a recovered page can be reported again next time
-    due = [k for k, since in stale.items() if since and since <= limit and k not in told]
-    told += due
-    if not due:
-        return ""
-    return f"not updating for over a day ({len(due)}): {', '.join(due[:6])}{'…' if len(due) > 6 else ''}"
+def stale_notice(index: dict, state: dict, reviews: dict, unsorted: list[str], day_ago: str) -> str:
+    """Report each persistent problem once. A review can be pending while downloads are current."""
+    seen = state.setdefault("unsorted", {})
+    state["unsorted"] = {name: seen.get(name) or core.now_iso() for name in unsorted}
+    problems = {
+        name: f"Download failed for {name}"
+        for name, since in core.failing_since(index).items()
+        if since and since <= day_ago
+    }
+    for name, since in state["unsorted"].items():
+        if since <= day_ago:
+            problems[f"{name} (unsorted)"] = f"Missing labels for {name}"
+    for url, rec in reviews.items():
+        if rec.get("review") and (rec.get("review_since") or rec["at"]) <= day_ago:
+            name = rec.get("title") or url
+            problems[url] = f"Link awaiting review — {rec['lab']} / {name}"
+
+    told = state["notified"].get("stale", [])
+    due = [message for key, message in problems.items() if key not in told]
+    state["notified"]["stale"] = list(problems)
+    return "\n".join(due)
 
 
 # --- the watcher pass -----------------------------------------------------------------------------
@@ -386,24 +395,6 @@ def check_signals(manifest: core.Manifest, fetcher: Fetcher) -> dict[str, str]:
     return changed
 
 
-def waiting(pack: Path, state: dict, unsorted: list[str]) -> dict[str, str]:
-    """What the model step still owes, with when each began waiting: a lab's discovered pages
-    without a decision, and pages whose text hasn't been sorted (`unsorted`: "lab/slug" names)."""
-    out: dict[str, str] = {}
-    for rec in discovery.read_ledger(pack)["records"].values():
-        if rec.get("review"):
-            key = f"{rec['lab']}/undecided pages"
-            since = rec.get("review_since") or rec["at"]
-            out[key] = min(out.get(key, since), since)
-    seen = state.setdefault("unsorted", {})
-    for name in list(seen):
-        if name not in unsorted:
-            del seen[name]
-    for name in unsorted:
-        out[f"{name} (unsorted)"] = seen.setdefault(name, core.now_iso())
-    return out
-
-
 def retired(model_id: str, listed: list[str]) -> bool:
     """Whether a model id the catalogue doesn't list is an earlier version of one it does:
     `claude-opus-4-7` beside `claude-opus-5-5`. A newer version, or a family the catalogue lacks, is
@@ -417,43 +408,33 @@ def retired(model_id: str, listed: list[str]) -> bool:
     return any(f == family and v >= version for f, v in map(split, listed))
 
 
-def notices(report: list[dict], before: dict, after: dict) -> dict[str, str]:
-    """What the owner is told after a run, by notification title. The summary names new pages and
-    alias changes. Three things get a message of their own: a section of a primary guide that left
-    the reading files, an effort entry that changed, and a model the catalogue doesn't list yet.
-    Everything else is in the pack's Git history."""
-    out, parts = {}, []
-    for status, label in (("new", "new pages"), ("alias", "alias changed")):
-        if names := [r["slug"] for r in report if r["status"] == status]:
-            parts.append(f"{label}: {', '.join(names[:6])}{'…' if len(names) > 6 else ''}")
-    if parts:
-        out["Prompting guides updated"] = "; ".join(parts)
+def notices(before: dict, after: dict, old_aliases: dict, aliases: dict) -> dict[str, str]:
+    """Flag gaps in model coverage and primary guides. Routine changes stay in Git."""
+    out = {}
     if not before:
         return out
 
     def model_files(view):
         return {k.rsplit("/", 1)[1][:-3] for k in view.get("files", {}) if k.startswith("skill/") and "/models/" in k}
 
-    def facts(view):
-        return {
-            json.dumps({k: v for k, v in f.items() if k != "sources"}, sort_keys=True): f
-            for f in view.get("effort", [])
-        }
-
     listed = list(after.get("models", {}))
-    if models := sorted(
-        m for m in model_files(after) - model_files(before) if m not in listed and not retired(m, listed)
-    ):
-        out["Prompting guides: a model the catalogue doesn't list"] = ", ".join(models[:6])
-    old, new = facts(before), facts(after)
-    if changed := sorted(
-        {f["model"] or f["lab"] for k, f in new.items() if k not in old}
-        | {f["model"] or f["lab"] for k, f in old.items() if k not in new}
-    ):
-        out["Prompting guides: effort levels changed"] = ", ".join(changed[:6])
+    missing = {m for m in model_files(after) - model_files(before) if m not in listed and not retired(m, listed)}
+    for key, entry in aliases.items():
+        target = entry["value"]
+        if target and target not in listed and target != old_aliases.get(key, {}).get("value"):
+            missing.add(target)
+    if missing:
+        out["Models missing from the catalog"] = ", ".join(sorted(missing))
+
+    def heading(text: str) -> str:
+        # Google changed Markdown anchors such as {#input} without renaming the sections.
+        return re.sub(r"\s*\{#[^{}]+\}$", "", text)
+
     for page, headings in before.get("primary", {}).items():
-        if page in after.get("primary", {}) and (gone := [h for h in headings if h not in after["primary"][page]]):
-            out[f"Prompting guides: {page} lost a section"] = "; ".join(gone)[:200]
+        if page in after.get("primary", {}):
+            current = {heading(h) for h in after["primary"][page]}
+            if gone := [heading(h) for h in headings if heading(h) not in current]:
+                out[f"Sections missing from {page}"] = ", ".join(gone)
     return out
 
 
@@ -479,13 +460,19 @@ def watch(
     model = client.connect(manifest) if use_model else None
     first_run = not (pack / "index.json").exists()
     changed = check_signals(manifest, fetcher)
+    day_ago = (datetime.now(UTC) - STALE_NOTICE_AFTER).isoformat(timespec="seconds")
     last_full = datetime.fromisoformat(state["last_full"]) if state.get("last_full") else None
     full = force_full or first_run or not last_full or datetime.now(UTC) - last_full > FULL_REFRESH_EVERY
+    index = core.read_index(pack)
+    old_aliases = index.get("aliases", {})
     if full:
         modes = {lab.id: "all" for lab in manifest.labs}
     else:
-        index = core.read_index(pack)
         modes = {name.split("/")[0]: "new" for name in core.failing_since(index)} | changed
+        if model:
+            for rec in discovery.read_ledger(pack)["records"].values():
+                if discovery.review_due(rec, day_ago):
+                    modes.setdefault(rec["lab"], "new")
         # A new catalogue can arrive after the lab's release signal has already been seen.
         for lab in manifest.labs:
             previous = [m for m in index.get("models", []) if m["lab"] == lab.id]
@@ -516,7 +503,6 @@ def watch(
             state["last_full"] = core.now_iso()
     # A page the model couldn't sort is tried again a day later, not on every pass.
     tried = state.setdefault("sort_failed", {})
-    day_ago = (datetime.now(UTC) - timedelta(hours=24)).isoformat(timespec="seconds")
     sorting = classify.classify_changed(pack, manifest, model, wait={n for n, when in tried.items() if when > day_ago})
     for row in sorting:
         name = f"{row['lab']}/{row['slug']}"
@@ -535,21 +521,24 @@ def watch(
     index = core.read_index(pack)
     unsorted = [f"{r['lab']}/{r['slug']}" for r in sorting if r["status"] != "classified"]
     # A machine set up to classify reports what waits for the model, also while its key can't be read.
-    owed = waiting(pack, state, unsorted) if model or client.configured(manifest) else {}
-    stale = stale_notice(index, state, owed)
-    news = notices(report, before, after)
+    configured = model or client.configured(manifest)
+    reviews = discovery.read_ledger(pack)["records"] if configured else {}
+    stale = stale_notice(index, state, reviews, unsorted if configured else [], day_ago)
+    news = notices(before, after, old_aliases, index.get("aliases", {}))
     # An owner's ruling that names no block (its text has changed) is reported once.
     told = state["notified"].setdefault("override", [])
     unmatched = after.get("unmatched_overrides", [])
     if new := [k for k in unmatched if k not in told]:
-        news["Prompting guides: a ruling matches no block"] = ", ".join(new[:6])
+        news["Overrides no longer match the guide"] = ", ".join(new)
     told[:] = unmatched
     core.save_state(state)
     if stale:
-        news["Prompting guides: not updating"] = stale
-    if notify_changes:
-        for title, message in news.items():
-            notify(title, message)
+        news["Unresolved after 24 hours"] = stale
+    if notify_changes and news:
+        message = "\n".join(f"{title} — {details}" for title, details in news.items())
+        if len(message) > 220:
+            message = message[:190] + "… See watch.out.log"
+        notify("Prompting guides need review", message)
     failed = [r for r in report if r["status"] == "failed"]
     return {
         "full": full,
