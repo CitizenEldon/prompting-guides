@@ -94,14 +94,27 @@ def block_hashes(row: dict, parsed: parse.Parsed, manifest: core.Manifest) -> li
     return out
 
 
-def override_for(manifest: core.Manifest, name: str, block_hash: str) -> dict:
-    """The owner's ruling for a block, from `[classification.override]` in the manifest: an entry
-    "lab/slug@<the first characters of the block's hash>" (`blocks` lists them). It can set use,
-    models, environments and modality; an empty list clears a scope."""
-    for key, value in manifest.classification.get("override", {}).items():
-        page, _, prefix = key.partition("@")
-        if page == name and len(prefix) >= 6 and block_hash.startswith(prefix):
-            return {k: v for k, v in value.items() if k in FIELDS}
+def override_keys(manifest: core.Manifest, name: str, block_hash: str, path: tuple[str, ...]) -> list[str]:
+    """The keys of the owner's rulings, in `[classification.override]` in the manifest, that name a
+    block: "lab/slug#<the heading it stands under>", which holds while the lab rewords the section, or
+    "lab/slug@<the first characters of its hash>" (`blocks` lists them), which holds for that text."""
+    heading = pages.plain_heading(path[-1]) if path else ""
+    out = []
+    for key in manifest.classification.get("override", {}):
+        if key == f"{name}#{heading}":
+            out.append(key)
+        elif key.startswith(f"{name}@"):
+            prefix = key.partition("@")[2]
+            if len(prefix) >= 6 and block_hash.startswith(prefix):
+                out.append(key)
+    return out
+
+
+def override_for(manifest: core.Manifest, name: str, block_hash: str, path: tuple[str, ...]) -> dict:
+    """The owner's ruling for a block. It can set use, models, environments and modality; an empty
+    list clears a scope."""
+    for key in override_keys(manifest, name, block_hash, path):
+        return {k: v for k, v in manifest.classification["override"][key].items() if k in FIELDS}
     return {}
 
 

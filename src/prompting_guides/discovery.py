@@ -16,7 +16,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from . import core, parse
 from .client import Ask, Client
 from .net import Fetcher
-from .pages import Gone, get_page, heading_lines, html_to_md
+from .pages import Gone, heading_lines, html_to_md
 
 log = logging.getLogger("prompting_guides")
 
@@ -180,23 +180,10 @@ def candidates(
     lab: core.Lab, manifest: core.Manifest, pack: Path, pages: list[dict], fetcher: Fetcher
 ) -> tuple[dict[str, Candidate], set[str], list[str]]:
     """Every address the lab's indexes list, plus every link to an official address from the pages
-    already in the pack (`pages`: their index.json rows). Keyed by canonical address. A section the
-    lab publishes as JSON (`[discovery.json_pages]`, see `pages.get_page`) is listed from its own file.
+    already in the pack (`pages`: their index.json rows). Keyed by canonical address.
 
     Also returns the indexes that were read and the ones that weren't."""
     entries, read, unread = index_entries(lab, fetcher)
-    if spec := manifest.discovery.get("json_pages", {}).get(lab.id):
-        try:
-            listed = json.loads(fetcher.resource(spec["index"]).text)["pages"]
-        except Exception as exc:  # noqa: BLE001 - unread: its pages are unknown, not delisted
-            log.warning("index %s: %s", spec["index"], exc)
-            unread.append(spec["index"])
-        else:
-            read.add(spec["index"])
-            entries += [
-                (page.get("title", ""), spec["address"].format(slug=slug), page.get("description", ""), spec["index"])
-                for slug, page in listed.items()
-            ]
     hosts = official_hosts(lab, manifest)
     also = manifest.discovery.get("official", {}).get(lab.id, [])  # e.g. the lab's skills repository
 
@@ -543,7 +530,7 @@ def _decision_schema(choices: list[str]) -> dict:
 
 def _outline(cand: Candidate, fetcher: Fetcher) -> str:
     """Headings and opening text of a page, for a decision its title couldn't settle."""
-    resp = get_page(fetcher, cand.url)
+    resp = fetcher.page(cand.url)
     if resp.status in (404, 410):
         raise Gone(f"HTTP {resp.status}")
     if resp.status != 200:

@@ -76,8 +76,8 @@ def cmd_render(_args) -> None:
 
 
 def cmd_blocks(args) -> None:
-    """A page's blocks as the labels see them. The hash is what `[classification.override]` names:
-    "lab/slug@<hash>" = { use = [...], models = [...], environments = [...], modality = "..." }."""
+    """A page's blocks as the labels see them. `[classification.override]` names one by its heading or
+    its hash: "lab/slug#<heading>" = { use = [...], models = [...], environments = [...], modality = "..." }."""
     manifest = core.load_manifest()
     lab, _, slug = args.page.partition("/")
     row = next((r for r in core.read_index(core.PACK)["pages"] if (r["lab"], r["slug"]) == (lab, slug)), None)
@@ -87,7 +87,7 @@ def cmd_blocks(args) -> None:
     known = labels.lab_labels(core.PACK / "classifications" / lab, manifest)
     for b, h in zip(parsed.blocks, labels.block_hashes(row, parsed, manifest), strict=True):
         label = known.get(h)
-        ruling = labels.override_for(manifest, args.page, h)
+        ruling = labels.override_for(manifest, args.page, h, b.path)
         shown = (
             "no label"
             if not label

@@ -130,7 +130,7 @@ def jobs(pack: Path, manifest: core.Manifest, only: list[str] | None = None) -> 
                 if not label or (lab, h) in seen:
                     continue
                 if (
-                    labels.rewrite_modality(label | labels.override_for(manifest, name, h)) != modality
+                    labels.rewrite_modality(label | labels.override_for(manifest, name, h, b.path)) != modality
                     or label.get("rw", {}).get("p") == pol
                 ):
                     continue

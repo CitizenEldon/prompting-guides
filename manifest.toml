@@ -33,9 +33,9 @@ value = "gpt-6.3-astra"
 description = "Gemini app \"Auto\""
 url = "https://support.google.com/gemini/answer/18648722?hl=en"
 pattern = 'Auto\**,\s+Gemini will select\s+\**(\w+)'
-map = { "Hydrogen" = "gemini-4-hydrogen", "Neon" = "gemini-4-neon", "Carbon" = "gemini-4-carbon" }
-value = "gemini-4-hydrogen"
-routed = true  # Auto picks "Hydrogen or a fast, lightweight model": no model file applies
+map = { "Helium" = "gemini-helium", "Hydrogen" = "gemini-4-hydrogen", "Neon" = "gemini-4-neon", "Carbon" = "gemini-4-carbon" }
+value = "gemini-helium"
+routed = true  # Auto picks "Helium or a fast, lightweight model": no model file applies
 
 # --- Discovery -----------------------------------------------------------------------------------
 # Every address in a lab's indexes, and every link from its pages to an official address, is a
@@ -53,13 +53,6 @@ routed = true  # Auto picks "Hydrogen or a fast, lightweight model": no model fi
 '^https://aistudio\.google\.com/(prompts|apikey|apps?|live)(/|\?|$)' = "a link into an app, not a page"
 '^https://aistudio\.google\.com/?\?model=' = "a link into an app, not a page"
 '^https://aistudio\.google\.com/learn(/index)?(\.md)?$' = "a section's list of its pages"
-
-# Sections a lab serves only through JavaScript and publishes as JSON: the file that lists the
-# pages, the address a reader opens, and the file that holds one page's content blocks.
-[discovery.json_pages.google]
-index = "https://www.gstatic.com/aistudio-static/editorial/pages/_manifest.json"
-address = "https://aistudio.google.com/learn/{slug}"
-content = "https://www.gstatic.com/aistudio-static/editorial/pages/{id}.json"
 
 # Official places outside a lab's documentation hosts, such as the skills its guides link to.
 [discovery.official]
@@ -100,7 +93,7 @@ primary_remove = [
     "anthropic/choosing-a-model", "anthropic/migration-guide-opus-5-5", "anthropic/migration-guide-haiku-5-5",
     "anthropic/migration-guide-fable-5-2", "openai/whats-new-gpt-6-2", "google/choosing-a-model",
     "google/whats-new-gemini-4-carbon", "google/whats-new-gemini-4-neon", "google/whats-new-gemini-4-argon",
-    "google/whats-new-gemini-4-hydrogen", "google/whats-new-gemini-3.8", "meta/choose-a-model", "meta/models",
+    "google/whats-new-gemini-helium", "google/whats-new-gemini-4-hydrogen", "google/whats-new-gemini-3.8", "meta/choose-a-model", "meta/models",
     "zai/migrate-to-glm-new", "deepseek/pricing",
 ]
 refusal_fallback = false  # the API's server-side fallback for the fast model (Haiku 5.5 has none); the frontier model always uses it
@@ -109,17 +102,18 @@ reason = """
 Two runs of any model, Claude Fable 5.2 included, give about one block in five a different use, so no single run is trusted. Claude Haiku 5.5 is the cheapest Claude model whose answers held up against Fable's: on 9 pages (139 blocks) it differed from Fable no more than two runs of Fable differed from each other, at about a sixtieth of the price. Claude Opus 5.5 settles what two Haiku runs disagree on and labels the primary guides, where a wrong label costs readers most. One request holds a whole page or a lab's whole index (1M-token context) and returns a schema-checked answer (structured outputs).\
 """
 
-# The owner's rulings, applied when the reading files are rendered. A key names one block:
-# "lab/slug@<the first characters of its hash>", as `prompting-guides blocks lab/slug` lists them.
-# Values: `use`, `models`, `environments`, `modality`; an empty list clears a scope. A ruling whose
-# block has changed matches nothing, and the watcher says so.
+# The owner's rulings, applied when the reading files are rendered. A key names the block under a
+# heading, "lab/slug#<heading>", or one text, "lab/slug@<the first characters of its hash>", as
+# `prompting-guides blocks lab/slug` lists them.
+# Values: `use`, `models`, `environments`, `modality`; an empty list clears a scope. A ruling
+# that matches nothing is reported by the watcher.
 [classification.override]
 "deepseek/tool-calls@8e21951b2388" = { use = ["tools"] }  # deferred tool loading; one line on tool descriptions
 "deepseek/chat-prefix-completion@59a48d3f14f0" = { use = ["lookup"] }  # an API code sample
 # Google heads this advice "Gemini 3" and gives no general principles for Gemini 4; it is read for Gemini 4 too.
-"google/prompting-strategies@1687f0e6722a" = { models = ["gemini-3-flash-preview", "gemini-3-pro-preview", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"] }  # Core prompting principles
-"google/prompting-strategies@946e8cfac79e" = { models = ["gemini-3-flash-preview", "gemini-3-pro-preview", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"] }  # Structured prompting examples
-"google/prompting-strategies@a3dec14df1d4" = { models = ["gemini-3-flash-preview", "gemini-3-pro-preview", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"] }  # Example template combining best practices
+"google/prompting-strategies#Core prompting principles" = { models = ["gemini-3-flash-preview", "gemini-3-pro-preview", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon", "gemini-helium"] }  # Core prompting principles
+"google/prompting-strategies#Structured prompting examples" = { models = ["gemini-3-flash-preview", "gemini-3-pro-preview", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon", "gemini-helium"] }  # Structured prompting examples
+"google/prompting-strategies#Example template combining best practices" = { models = ["gemini-3-flash-preview", "gemini-3-pro-preview", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon", "gemini-helium"] }  # Example template combining best practices
 
 # --- Anthropic ---------------------------------------------------------------------------------
 [[lab]]
@@ -227,6 +221,7 @@ pages = [
   { slug = "whats-new-gemini-4-carbon", title = "What's new in Gemini 4 Carbon", url = "https://aistudio.google.com/docs/whats-new-gemini-4-carbon.md", kind = "model", models = ["gemini-4-carbon"] },
   { slug = "whats-new-gemini-4-neon", title = "What's new in Gemini 4 Neon", url = "https://aistudio.google.com/docs/whats-new-gemini-4-neon.md", kind = "model", models = ["gemini-4-neon"] },
   { slug = "whats-new-gemini-4-argon", title = "What's new in Gemini 4 Argon", url = "https://aistudio.google.com/docs/whats-new-gemini-4-argon.md", kind = "model", models = ["gemini-4-argon"] },
+  { slug = "whats-new-gemini-helium", title = "What's new in Gemini Helium", url = "https://aistudio.google.com/docs/whats-new-gemini-helium.md", kind = "model", models = ["gemini-helium"] },
   { slug = "whats-new-gemini-4-hydrogen", title = "What's new in Gemini 4 Hydrogen", url = "https://aistudio.google.com/docs/whats-new-gemini-4-hydrogen.md", kind = "model", models = ["gemini-4-hydrogen"] },
   { slug = "whats-new-gemini-3.8", title = "What's new in Gemini 3.8 Flash", url = "https://aistudio.google.com/docs/whats-new-gemini-3.8.md", kind = "model", models = ["gemini-3.8-flash"] },
   { slug = "function-calling", title = "Function calling", url = "https://aistudio.google.com/docs/function-calling.md", kind = "agent-env", surfaces = ["api"] },
@@ -248,6 +243,7 @@ models = [
   { id = "gemini-4-carbon", name = "Gemini 4 Carbon", aliases = ["carbon"] },
   { id = "gemini-4-neon", name = "Gemini 4 Neon", aliases = ["neon"] },
   { id = "gemini-4-argon", name = "Gemini 4 Argon", aliases = ["argon"] },
+  { id = "gemini-helium", name = "Gemini Helium", aliases = ["helium"] },
   { id = "gemini-4-hydrogen", name = "Gemini 4 Hydrogen", aliases = ["hydrogen"] },
   { id = "gemini-3.8-flash", name = "Gemini 3.8 Flash" },
 ]

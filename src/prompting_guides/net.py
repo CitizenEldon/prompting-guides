@@ -97,11 +97,10 @@ class Fetcher:
     one.
     """
 
-    def __init__(self, state: dict | None = None, cache_dir: Path | None = None, json_pages: dict | None = None):
+    def __init__(self, state: dict | None = None, cache_dir: Path | None = None):
         state = state if state is not None else {}
         self.resources: dict = state.setdefault("resources", {})
         self.cache_dir = cache_dir
-        self.json_pages: dict = json_pages or {}  # the manifest's [discovery.json_pages], for `pages.get_page`
         self._seen: dict[str, tuple[Response, str]] = {}
         self._lock = threading.Lock()
 

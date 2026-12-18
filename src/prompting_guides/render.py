@@ -113,7 +113,7 @@ class Catalogue:
 def page_passages(pack: Path, row: dict, cat: Catalogue, known: dict[str, dict]) -> dict:
     """One page's passages for both views, from the lab's labels (hash -> label):
     {"skill", "rewrite": passages, "state", "overrides": the manifest rulings that matched,
-    "sections": the headings of its kept blocks, "task": whether it holds guidance for one job}.
+    "task": whether it holds guidance for one job}.
     The state is "sorted", "partly" (some of its text has no label yet and is left out), "whole
     page" (a page the manifest lists, not yet labelled) or "left out" (a discovered page, not yet
     labelled)."""
@@ -130,7 +130,7 @@ def page_passages(pack: Path, row: dict, cat: Catalogue, known: dict[str, dict])
         whole = {"use": [use], "models": [], "environments": [], "modality": row["kind"] if use == "media" else "text"}
     if not found and hashes and not row.get("discovered"):
         state = "whole page"
-    out = {"skill": [], "rewrite": [], "state": state, "overrides": set(), "sections": [], "task": False}
+    out = {"skill": [], "rewrite": [], "state": state, "overrides": set(), "task": False}
     last = {"skill": None, "rewrite": None}
 
     def add(view: str, b: parse.Block, entry: dict, body: str) -> None:
@@ -174,12 +174,8 @@ def page_passages(pack: Path, row: dict, cat: Catalogue, known: dict[str, dict])
             "models": sorted({cat.model(row["lab"], m) for m in label["models"]}) or models,
             "environments": [e for e in label["environments"] if e in cat.environments] or environments,
         }
-        if ruling := labels.override_for(cat.manifest, name, h):
-            out["overrides"] |= {
-                k
-                for k in cat.manifest.classification["override"]
-                if k.startswith(f"{name}@") and h.startswith(k.partition("@")[2])
-            }
+        if ruling := labels.override_for(cat.manifest, name, h, b.path):
+            out["overrides"] |= set(labels.override_keys(cat.manifest, name, h, b.path))
             entry |= ruling
             entry["models"] = sorted({cat.model(row["lab"], m) for m in entry["models"]})
         out["task"] = out["task"] or entry["use"] == ["task"]
@@ -189,8 +185,6 @@ def page_passages(pack: Path, row: dict, cat: Catalogue, known: dict[str, dict])
         body = _chosen(units, label["units"]) if label.get("units") else squeeze(b.text(parsed.lines))
         if body:
             add("skill", b, entry, body)
-            if b.path and b.path[-1] not in out["sections"]:
-                out["sections"].append(b.path[-1])
         if labels.rewrite_modality(entry) and label.get("rw", {}).get("keep"):
             add("rewrite", b, entry, _chosen(units, label["rw"]["keep"]))
     return out
@@ -476,7 +470,6 @@ def render(pack: Path, manifest: core.Manifest) -> dict:
     states: dict[str, dict[str, int]] = {}
     files: dict[str, dict[str, list[Passage]]] = {"skill": {}, "rewrite": {}}
     used: dict[str, str] = {}  # what each page is used for, for the labs' indexes
-    primary, sections = core.primary_guides(manifest), {}
     matched: set[str] = set()
     known: dict[str, dict[str, dict]] = {}  # each lab's labels, by block hash
     for row in rows:
@@ -494,8 +487,6 @@ def render(pack: Path, manifest: core.Manifest) -> dict:
                 for rel in placements(p, cat, view):
                     view_files.setdefault(rel, []).append(p)
                     placed += view == "skill"
-        if (row["lab"], row["slug"]) in primary and page["state"] != "whole page":
-            sections[f"{row['lab']}/{row['slug']}"] = page["sections"]
         used[f"{row['lab']}/{row['slug']}"] = (
             "; ".join(["reading files"] * bool(placed) + ["one task or feature"] * page["task"]) or "reference"
         )
@@ -512,7 +503,10 @@ def render(pack: Path, manifest: core.Manifest) -> dict:
             first = own.get(rel.rsplit("/", 1)[1][:-3], set()) if "/models/" in rel else set()
             passages.sort(key=lambda p: (p.lab != lab, (p.lab, p.slug) not in first, rank[(p.lab, p.slug)], p.start))
             title, about = describe(rel, cat, lab_names)
-            written[f"{view}/{rel}"] = write_file(root / view, rel, title, about, _once(passages), view == "skill")
+            entry = write_file(root / view, rel, title, about, _once(passages), view == "skill")
+            if "/models/" in rel:  # whether it is a text model: the catalogue lists only those
+                entry["text"] = any(p.modality == "text" for p in passages)
+            written[f"{view}/{rel}"] = entry
     effort = effort_rows(pack, rows, cat)
     core.write_if_changed(
         root / "effort.md",
@@ -531,7 +525,6 @@ def render(pack: Path, manifest: core.Manifest) -> dict:
         "environments": {e: dict(info) for e, info in manifest.environments.items()},
         "effort": effort,
         "pages": used,
-        "primary": sections,  # the sections of each primary guide that the reading files hold
         "unmatched_overrides": sorted(set(manifest.classification.get("override", {})) - matched),
     }
     core.write_if_changed(root / "index.json", json.dumps(view_index, indent=1, ensure_ascii=False) + "\n")

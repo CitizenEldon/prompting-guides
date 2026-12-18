@@ -4,6 +4,7 @@ it (`watch`): poll the signals, refresh, label, render, commit, notify."""
 import json
 import logging
 import re
+import shutil
 import subprocess
 import threading
 from collections.abc import Callable
@@ -11,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote, urlencode
 
 from . import classify, client, core, discovery, labels, pages, render, rewrite
 from .net import Fetcher, validators
@@ -23,7 +25,7 @@ STALE_NOTICE_AFTER = timedelta(hours=24)
 
 def fetcher_for(state: dict, manifest: core.Manifest) -> Fetcher:
     """The run's fetcher; bodies of indexes and signals are cached beside the state file."""
-    return Fetcher(state["http"], core.STATE.parent / f"{core.STATE.stem}-cache", manifest.discovery.get("json_pages"))
+    return Fetcher(state["http"], core.STATE.parent / f"{core.STATE.stem}-cache")
 
 
 # --- refresh ------------------------------------------------------------------------------------------
@@ -79,7 +81,7 @@ def refresh(
     removed / failed.
     """
     manifest = manifest or core.load_manifest()
-    fetcher = fetcher or Fetcher(json_pages=manifest.discovery.get("json_pages"))
+    fetcher = fetcher or Fetcher()
     if labs is None:
         labs = [lab.id for lab in manifest.labs]
     modes = labs if isinstance(labs, dict) else dict.fromkeys(labs, "all")
@@ -188,6 +190,11 @@ def _fetch(run: _Run, page: core.Page, mode: str, out: _LabResult) -> None:
     try:
         got = pages.fetch_page(page, run.fetcher, saved, path.read_text() if held else None)
     except pages.Gone as exc:
+        if held and run.ledger["records"].get(discovery.canonical(page.url), {}).get("found", {}).get("indexes"):
+            # The lab's index still lists it, so the fault may be the address or the way it is read.
+            out.report.append(row | {"status": "failed", "error": f"{exc}, though the lab's index lists it"})
+            out.found[key] = kept | {"stale": True, "stale_since": prev.get("stale_since") or core.now_iso()}
+            return
         out.report.append(row | {"status": "removed", "error": str(exc)})
         _drop(run.pack, kept)
         with run.lock:
@@ -333,9 +340,29 @@ def commit(pack: Path, report: list[dict]) -> str:
     return summary
 
 
-def notify(title: str, message: str) -> None:
+def notify(title: str, message: str, link: str) -> None:
+    """A macOS notification; clicking it opens `link`. Where terminal-notifier is missing or not
+    allowed to notify, a plain notification is sent, which can't be clicked."""
+    if tool := shutil.which("terminal-notifier"):
+        command = [tool, "-title", title, "-message", message, "-open", link]
+        if subprocess.run(command, capture_output=True, check=False).returncode == 0:
+            return
     script = f"display notification {json.dumps(message, ensure_ascii=False)} with title {json.dumps(title)}"
     subprocess.run(["osascript", "-e", script], capture_output=True, check=False)
+
+
+def fix_link(news: dict[str, str]) -> str:
+    """A link that opens a new Claude Code session in this repository with the request to fix `news`
+    typed in, ready to send."""
+    found = "\n".join(f"- {title}: {details}" for title, details in news.items())
+    prompt = (
+        "The prompting-guides watcher found something it can't repair by itself:\n\n"
+        f"{found}\n\n"
+        "Read README.md, find the cause and fix it. A new model goes in the `models` and `pages` lists in "
+        "manifest.toml. Then run `.venv/bin/prompting-guides watch`, check the result in the pack, and tell me "
+        "what you changed."
+    )
+    return "claude://code/new?" + urlencode({"q": prompt, "folder": str(core.REPO)}, quote_via=quote)
 
 
 def stale_notice(index: dict, state: dict, reviews: dict, unsorted: list[str], day_ago: str) -> str:
@@ -408,34 +435,25 @@ def retired(model_id: str, listed: list[str]) -> bool:
     return any(f == family and v >= version for f, v in map(split, listed))
 
 
-def notices(before: dict, after: dict, old_aliases: dict, aliases: dict) -> dict[str, str]:
-    """Flag gaps in model coverage and primary guides. Routine changes stay in Git."""
-    out = {}
+def missing_models(before: dict, after: dict, old_aliases: dict, aliases: dict) -> list[str]:
+    """Text models that a new guide or a changed product alias names and the catalogue doesn't list."""
     if not before:
-        return out
+        return []
 
-    def model_files(view):
-        return {k.rsplit("/", 1)[1][:-3] for k in view.get("files", {}) if k.startswith("skill/") and "/models/" in k}
+    def text_models(view):
+        return {
+            k.rsplit("/", 1)[1][:-3]
+            for k, entry in view.get("files", {}).items()
+            if k.startswith("skill/") and "/models/" in k and entry.get("text", True)
+        }
 
     listed = list(after.get("models", {}))
-    missing = {m for m in model_files(after) - model_files(before) if m not in listed and not retired(m, listed)}
+    missing = {m for m in text_models(after) - text_models(before) if m not in listed and not retired(m, listed)}
     for key, entry in aliases.items():
         target = entry["value"]
         if target and target not in listed and target != old_aliases.get(key, {}).get("value"):
             missing.add(target)
-    if missing:
-        out["Models missing from the catalog"] = ", ".join(sorted(missing))
-
-    def heading(text: str) -> str:
-        # Google changed Markdown anchors such as {#input} without renaming the sections.
-        return re.sub(r"\s*\{#[^{}]+\}$", "", text)
-
-    for page, headings in before.get("primary", {}).items():
-        if page in after.get("primary", {}):
-            current = {heading(h) for h in after["primary"][page]}
-            if gone := [heading(h) for h in headings if heading(h) not in current]:
-                out[f"Sections missing from {page}"] = ", ".join(gone)
-    return out
+    return sorted(missing)
 
 
 def watch(
@@ -524,21 +542,23 @@ def watch(
     configured = model or client.configured(manifest)
     reviews = discovery.read_ledger(pack)["records"] if configured else {}
     stale = stale_notice(index, state, reviews, unsorted if configured else [], day_ago)
-    news = notices(before, after, old_aliases, index.get("aliases", {}))
+    news = {}
+    if missing := missing_models(before, after, old_aliases, index.get("aliases", {})):
+        news["Models to add to the catalog"] = ", ".join(missing)
     # An owner's ruling that names no block (its text has changed) is reported once.
     told = state["notified"].setdefault("override", [])
     unmatched = after.get("unmatched_overrides", [])
     if new := [k for k in unmatched if k not in told]:
-        news["Overrides no longer match the guide"] = ", ".join(new)
+        news["Rulings to repair: their section is gone"] = ", ".join(new)
     told[:] = unmatched
     core.save_state(state)
     if stale:
-        news["Unresolved after 24 hours"] = stale
+        news["Still failing after 24 hours"] = stale
     if notify_changes and news:
         message = "\n".join(f"{title} — {details}" for title, details in news.items())
         if len(message) > 220:
             message = message[:190] + "… See watch.out.log"
-        notify("Prompting guides need review", message)
+        notify("Prompting guides: click to have Claude fix this", message, fix_link(news))
     failed = [r for r in report if r["status"] == "failed"]
     return {
         "full": full,
