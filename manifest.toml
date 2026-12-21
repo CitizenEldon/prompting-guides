@@ -84,22 +84,22 @@ muse-code = { lab = "meta", name = "Muse Code" }
 [classification]
 model = "claude-haiku-5-5"
 effort = "high"
-frontier = "claude-opus-5-5"
-frontier_effort = "high"
+frontier = "claude-opus-5-6"
+frontier_effort = "medium"
 primary_add = []     # "lab/slug": pages to treat as primary guides beyond the rule (general and model guides)
 # General or model pages that are not prompting guides: migration guides, "what's new" pages,
 # model-choice pages and a price list. They are labelled like any other page.
 primary_remove = [
-    "anthropic/choosing-a-model", "anthropic/migration-guide-opus-5-5", "anthropic/migration-guide-haiku-5-5",
+    "anthropic/choosing-a-model", "anthropic/migration-guide-haiku-5-5",
     "anthropic/migration-guide-fable-5-2", "openai/whats-new-gpt-6-2", "google/choosing-a-model",
     "google/whats-new-gemini-4-carbon", "google/whats-new-gemini-4-neon", "google/whats-new-gemini-4-argon",
     "google/whats-new-gemini-helium", "google/whats-new-gemini-4-hydrogen", "google/whats-new-gemini-3.8", "meta/choose-a-model", "meta/models",
     "zai/migrate-to-glm-new", "deepseek/pricing",
 ]
-refusal_fallback = false  # the API's server-side fallback for the fast model (Haiku 5.5 has none); the frontier model always uses it
-chosen = "2026-12-07"
+refusal_fallback = false  # the API's server-side fallback for the fast model (Haiku 5.5 has none); only unrestricted classification uses fallback for the frontier model
+chosen = "2026-12-21"
 reason = """
-Two runs of any model, Claude Fable 5.2 included, give about one block in five a different use, so no single run is trusted. Claude Haiku 5.5 is the cheapest Claude model whose answers held up against Fable's: on 9 pages (139 blocks) it differed from Fable no more than two runs of Fable differed from each other, at about a sixtieth of the price. Claude Opus 5.5 settles what two Haiku runs disagree on and labels the primary guides, where a wrong label costs readers most. One request holds a whole page or a lab's whole index (1M-token context) and returns a schema-checked answer (structured outputs).\
+Two runs of any model, Claude Fable 5.2 included, give about one block in five a different use, so no single run is trusted. Claude Haiku 5.5 is the cheapest Claude model whose answers held up against Fable's: on 9 pages (139 blocks) it differed from Fable no more than two runs of Fable differed from each other, at about a sixtieth of the price. Claude Opus 5.6 settles what two Haiku runs disagree on and labels the primary guides, where a wrong label costs readers most. One request holds a whole page or a lab's whole index (1M-token context) and returns a schema-checked answer (structured outputs).\
 """
 
 # The owner's rulings, applied when the reading files are rendered. A key names the block under a
@@ -108,6 +108,9 @@ Two runs of any model, Claude Fable 5.2 included, give about one block in five a
 # Values: `use`, `models`, `environments`, `modality`; an empty list clears a scope. A ruling
 # that matches nothing is reported by the watcher.
 [classification.override]
+# Keep the conditions for using these suggestions at the start of each model's reading file.
+"anthropic/prompting-claude-opus-5-6@7824afa52877" = { use = ["message", "system"] }
+"anthropic/prompting-claude-sonnet-5-6@9637a3a1a955" = { use = ["message"] }
 "deepseek/tool-calls@8e21951b2388" = { use = ["tools"] }  # deferred tool loading; one line on tool descriptions
 "deepseek/chat-prefix-completion@59a48d3f14f0" = { use = ["lookup"] }  # an API code sample
 # Google heads this advice "Gemini 3" and gives no general principles for Gemini 4; it is read for Gemini 4 too.
@@ -121,8 +124,8 @@ id = "anthropic"
 name = "Anthropic (Claude)"
 signals = ["https://platform.claude.com/docs/en/models/overview.md"]
 indexes = ["https://platform.claude.com/llms.txt", "https://code.claude.com/docs/llms.txt"]
-discover = ['/prompt-engineering/prompting-claude-[a-z0-9-]+\.md$', '/docs/en/models/[a-z0-9-]+/migration-guide\.md$']
-ignore = ['prompting-claude-(opus-5|opus-4-\d|sonnet-5|sonnet-4-\d|haiku-4-\d|fable-5|fable-5-1)\.md$', '/models/(opus-5|opus-4-\d|sonnet-5|sonnet-4-\d|haiku-4-\d|fable-5|fable-5-1)/']
+discover = ['/prompt-engineering/prompting-claude-[a-z0-9-]+\.md$', '/docs/en/models/[a-z0-9-]+/migration-guide\.md$', '/docs/en/models/[a-z]+-\d+-\d+/(overview|whats-new-[a-z0-9-]+)\.md$']
+ignore = ['prompting-claude-(opus-5|opus-4-\d|sonnet-5|sonnet-4-\d|haiku-4-\d|fable-5|fable-5-1)\.md$', '/models/(opus-5|opus-4-\d|sonnet-5|sonnet-4-\d|haiku-4-\d|fable-5|fable-5-1|mythos-5-1)/']
 model_from = ['prompting-claude-([a-z0-9-]+)\.md$', '/models/([a-z0-9-]+)/migration-guide']
 model_prefix = "claude-"
 pages = [
@@ -130,15 +133,16 @@ pages = [
   { slug = "prompt-engineering-overview", title = "Prompt engineering overview", url = "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/overview.md" },
   { slug = "reduce-hallucinations", title = "Reduce hallucinations", url = "https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations.md" },
   { slug = "effort", title = "Effort", url = "https://platform.claude.com/docs/en/build-with-claude/effort.md", kind = "effort" },
-  { slug = "effort-per-message", title = "Per-message effort (beta)", url = "https://platform.claude.com/docs/en/build-with-claude/effort-per-message.md", kind = "effort", models = ["claude-fable-5-2", "claude-mythos-5-2", "claude-fable-5-1", "claude-mythos-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-haiku-5-5"] },
+  { slug = "effort-per-message", title = "Per-message effort (beta)", url = "https://platform.claude.com/docs/en/build-with-claude/effort-per-message.md", kind = "effort", models = ["claude-fable-5-2", "claude-mythos-5-2", "claude-fable-5-1", "claude-mythos-5-1", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5"] },
   { slug = "thinking", title = "Thinking", url = "https://platform.claude.com/docs/en/build-with-claude/thinking.md", kind = "effort" },
   { slug = "thinking-steering-and-cost", title = "Steering thinking and cost control", url = "https://platform.claude.com/docs/en/build-with-claude/thinking-steering-and-cost.md", kind = "effort" },
   { slug = "choosing-a-model", title = "Choosing a model", url = "https://platform.claude.com/docs/en/about-claude/models/choosing-a-model.md", kind = "model" },
+  { slug = "prompting-claude-opus-5-6", title = "Prompting Claude Opus 5.6", url = "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6.md", kind = "model", models = ["claude-opus-5-6"] },
   { slug = "prompting-claude-opus-5-5", title = "Prompting Claude Opus 5.5", url = "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-5.md", kind = "model", models = ["claude-opus-5-5"] },
+  { slug = "prompting-claude-sonnet-5-6", title = "Prompting Claude Sonnet 5.6", url = "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-6.md", kind = "model", models = ["claude-sonnet-5-6"] },
   { slug = "prompting-claude-sonnet-5-5", title = "Prompting Claude Sonnet 5.5", url = "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-5.md", kind = "model", models = ["claude-sonnet-5-5"] },
   { slug = "prompting-claude-haiku-5-5", title = "Prompting Claude Haiku 5.5", url = "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-haiku-5-5.md", kind = "model", models = ["claude-haiku-5-5"] },
   { slug = "prompting-claude-fable-5-2", title = "Prompting Claude Fable 5.2 and Mythos 5.2", url = "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-fable-5-2.md", kind = "model", models = ["claude-fable-5-2", "claude-mythos-5-2"] },
-  { slug = "migration-guide-opus-5-5", title = "Migrating to Opus 5.5", url = "https://platform.claude.com/docs/en/models/opus-5-5/migration-guide.md", kind = "model", models = ["claude-opus-5-5"] },
   { slug = "migration-guide-haiku-5-5", title = "Migrating to Haiku 5.5", url = "https://platform.claude.com/docs/en/models/haiku-5-5/migration-guide.md", kind = "model", models = ["claude-haiku-5-5"] },
   { slug = "migration-guide-fable-5-2", title = "Migrating to Fable 5.2 / Mythos 5.2", url = "https://platform.claude.com/docs/en/models/fable-5-2/migration-guide.md", kind = "model", models = ["claude-fable-5-2", "claude-mythos-5-2"] },
   { slug = "define-tools", title = "Define tools", url = "https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools.md", kind = "agent-env", surfaces = ["api"] },
@@ -151,8 +155,10 @@ pages = [
 ]
 models = [
   { id = "claude-fable-5-2", name = "Claude Fable 5.2 / Mythos 5.2", aliases = ["claude-mythos-5-2", "fable", "mythos"] },
-  { id = "claude-opus-5-5", name = "Claude Opus 5.5", aliases = ["opus"] },
-  { id = "claude-sonnet-5-5", name = "Claude Sonnet 5.5", aliases = ["sonnet"] },
+  { id = "claude-opus-5-6", name = "Claude Opus 5.6", aliases = ["opus", "Opus 5.6"] },
+  { id = "claude-opus-5-5", name = "Claude Opus 5.5", aliases = ["Opus 5.5"] },
+  { id = "claude-sonnet-5-6", name = "Claude Sonnet 5.6", aliases = ["sonnet", "Sonnet 5.6"] },
+  { id = "claude-sonnet-5-5", name = "Claude Sonnet 5.5", aliases = ["Sonnet 5.5"] },
   { id = "claude-haiku-5-5", name = "Claude Haiku 5.5", aliases = ["haiku"] },
 ]
 
@@ -207,9 +213,9 @@ id = "google"
 name = "Google (Gemini, Antigravity)"
 signals = ["https://aistudio.google.com/docs/latest-model.md", "https://aistudio.google.com/docs/models.md", "https://support.google.com/gemini/answer/18648722?hl=en"]
 indexes = ["https://aistudio.google.com/llms.txt", "https://antigravity.google/llms.txt"]
-discover = ['/docs/whats-new-gemini-[0-9][^/?]*\.md$']
+discover = ['/docs/whats-new-gemini-[a-z0-9][^/?]*\.md$']
 ignore = ['whats-new-gemini-([0-2]\.|3\.[0-7])']
-model_from = ['whats-new-(gemini-[0-9][0-9a-z.-]*)\.md$']
+model_from = ['whats-new-(gemini-[a-z0-9.-]+)\.md$']
 pages = [
   { slug = "prompting-strategies", title = "Prompt design strategies", url = "https://aistudio.google.com/docs/prompting-strategies.md" },
   { slug = "latest-model", title = "Latest Gemini models", url = "https://aistudio.google.com/docs/latest-model.md", kind = "model" },

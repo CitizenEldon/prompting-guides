@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from . import (
+    catalogue,
     classify,
     client,
     core,
@@ -50,7 +51,7 @@ def cmd_fetch(args) -> None:
 
 
 def cmd_classify(args) -> None:
-    manifest = core.load_manifest()
+    manifest = catalogue.expand(core.load_manifest(), core.PACK, core.read_index()["pages"])
     model = client.connect(manifest)
     if not model:
         sys.exit("no classification key: see Install in README.md")
@@ -78,7 +79,7 @@ def cmd_render(_args) -> None:
 def cmd_blocks(args) -> None:
     """A page's blocks as the labels see them. `[classification.override]` names one by its heading or
     its hash: "lab/slug#<heading>" = { use = [...], models = [...], environments = [...], modality = "..." }."""
-    manifest = core.load_manifest()
+    manifest = catalogue.expand(core.load_manifest(), core.PACK, core.read_index()["pages"])
     lab, _, slug = args.page.partition("/")
     row = next((r for r in core.read_index(core.PACK)["pages"] if (r["lab"], r["slug"]) == (lab, slug)), None)
     if not row:
@@ -117,7 +118,11 @@ def cmd_target(args) -> None:
 
 
 def cmd_watch(args) -> None:
-    _print(watcher.watch(core.PACK, force_full=args.full, use_model=not args.no_model))
+    _print(
+        watcher.watch(
+            core.PACK, force_full=args.full, use_model=not args.no_model, review_new_models=args.review_new_models
+        )
+    )
 
 
 def cmd_status(_args) -> None:
@@ -200,7 +205,11 @@ def main() -> None:
     f.set_defaults(func=cmd_fetch)
     w = sub.add_parser("watch", help="one watcher pass: poll change signals, refresh what changed")
     w.add_argument("--full", action="store_true", help="refresh every lab now")
-    w.add_argument("--no-model", action="store_true", help="skip the classification step")
+    mode = w.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--review-new-models", action="store_true", help="review only new model guides within the configured budget"
+    )
+    mode.add_argument("--no-model", action="store_true", help="skip the classification step")
     w.set_defaults(func=cmd_watch)
     c = sub.add_parser("classify", help="classify pages whose text or policy changed (needs the key)")
     c.add_argument("what", nargs="*", help="lab or lab/page; default: every page")
@@ -214,7 +223,7 @@ def main() -> None:
         func=cmd_render
     )
     t = sub.add_parser("target", help="the reading files for a model, an environment and a kind of prompt")
-    t.add_argument("--model", help="model id or name, e.g. claude-opus-5-5")
+    t.add_argument("--model", help="model id or name, e.g. opus")
     t.add_argument("--lab", help="lab id, when the model is unknown or chosen by the product")
     t.add_argument("--env", help="environment id, e.g. codex")
     t.add_argument(

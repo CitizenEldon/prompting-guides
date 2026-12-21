@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from . import classify, client, core, discovery, labels, pages, render, rewrite
+from . import catalogue, classify, client, core, discovery, labels, pages, parse, releases, render, rewrite
 from .net import Fetcher, validators
 
 log = logging.getLogger("prompting_guides")
@@ -287,6 +287,12 @@ def write_index(
     Returns the aliases whose value changed (e.g. ChatGPT "Latest" moving to a new model)."""
     entries.sort(key=lambda e: (e["lab"], e["kind"] != "general", e["slug"]))
     old = core.read_index(pack)
+    for row in entries:
+        if row["lab"] == "anthropic" and row["slug"] == "effort-per-message":
+            scope = parse.parse((pack / row["file"]).read_text()).meta.get("models")
+            if scope:
+                row["models"] = scope
+    manifest = catalogue.expand(manifest, pack, entries)
     index = {
         "generated_at": core.now_iso(),
         "labs": [asdict(lab) for lab in manifest.labs],
@@ -464,6 +470,7 @@ def watch(
     notify_changes: bool = True,
     progress=None,
     use_model: bool = True,
+    review_new_models: bool = False,
 ) -> dict:
     """One watcher pass: poll signals; refresh labs that changed, or everything once a day; classify
     the pages whose text changed; render the reading files; commit the pack; notify. Pages whose
@@ -475,7 +482,7 @@ def watch(
     manifest = manifest or core.load_manifest()
     state = core.load_state()
     fetcher = fetcher_for(state, manifest)
-    model = client.connect(manifest) if use_model else None
+    model = client.connect(manifest) if use_model and not review_new_models else None
     first_run = not (pack / "index.json").exists()
     changed = check_signals(manifest, fetcher)
     day_ago = (datetime.now(UTC) - STALE_NOTICE_AFTER).isoformat(timespec="seconds")
@@ -492,9 +499,10 @@ def watch(
                 if discovery.review_due(rec, day_ago):
                     modes.setdefault(rec["lab"], "new")
         # A new catalogue can arrive after the lab's release signal has already been seen.
+        current = catalogue.expand(manifest, pack, index.get("pages", []))
         for lab in manifest.labs:
             previous = [m for m in index.get("models", []) if m["lab"] == lab.id]
-            if previous != [asdict(m) for m in manifest.models if m.lab == lab.id]:
+            if previous != [asdict(m) for m in current.models if m.lab == lab.id]:
                 modes[lab.id] = "all"
     report = []
     if not model:
@@ -519,6 +527,8 @@ def watch(
             discovery.seed_decisions(pack)  # with every page in: what still differs stays flagged
         if full:
             state["last_full"] = core.now_iso()
+    manifest = catalogue.expand(manifest, pack, core.read_index(pack)["pages"])
+    reviews_done = releases.review(pack, manifest, index.get("models", [])) if review_new_models else {}
     # A page the model couldn't sort is tried again a day later, not on every pass.
     tried = state.setdefault("sort_failed", {})
     sorting = classify.classify_changed(pack, manifest, model, wait={n for n, when in tried.items() if when > day_ago})
@@ -569,5 +579,6 @@ def watch(
         "classified": sum(r["status"] == "classified" for r in sorting),
         "unsorted": unsorted,
         "model_use": model.usage if model else None,
+        "release_reviews": reviews_done,
         "stale": sorted(core.failing_since(index)),
     }

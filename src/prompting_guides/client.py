@@ -27,9 +27,9 @@ def _key_command() -> list[str]:
     return core.local_settings().get("classification", {}).get("key_command") or []
 
 
-def read_key() -> str:
+def read_key(command: list[str] | None = None) -> str:
     """The API key, read into memory by the configured command; '' when none is configured."""
-    command = _key_command()
+    command = command or _key_command()
     if not command:
         return ""
     out = subprocess.run(command, capture_output=True, text=True, timeout=60, check=False)

@@ -22,7 +22,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import core, discovery, labels, parse
+from . import catalogue, core, discovery, labels, parse
 
 MAX_CHARS = 70_000  # a reading file larger than this is split, so each part fits in one read
 MAX_LINES = 1_800
@@ -100,6 +100,7 @@ class Catalogue:
 
     def __init__(self, manifest: core.Manifest):
         self.manifest = manifest
+        self.primary = core.primary_guides(manifest)
         self.environments = manifest.environments
         self.names = {m.id: m.name for m in manifest.models}
         self.model_lab = {m.id: m.lab for m in manifest.models}
@@ -126,9 +127,10 @@ def page_passages(pack: Path, row: dict, cat: Catalogue, known: dict[str, dict])
     found = sum(h in known for h in hashes)
     state = "sorted" if found == len(hashes) else "partly" if found else "left out"
     whole = None
-    if not found and hashes and not row.get("discovered") and (use := KIND_USE.get(row["kind"])):
+    listed = not row.get("discovered") or (row["lab"], row["slug"]) in cat.primary
+    if not found and hashes and listed and (use := KIND_USE.get(row["kind"])):
         whole = {"use": [use], "models": [], "environments": [], "modality": row["kind"] if use == "media" else "text"}
-    if not found and hashes and not row.get("discovered"):
+    if not found and hashes and listed:
         state = "whole page"
     out = {"skill": [], "rewrite": [], "state": state, "overrides": set(), "task": False}
     last = {"skill": None, "rewrite": None}
@@ -166,6 +168,13 @@ def page_passages(pack: Path, row: dict, cat: Catalogue, known: dict[str, dict])
 
     for b, h in zip(parsed.blocks, hashes, strict=True):
         label = known.get(h) or whole
+        if (
+            not label
+            and row["slug"] == "claude-code-model-config"
+            and b.path[-1:]
+            in (("Adjust effort level",), ("Choose an effort level",), ("Use ultrathink for one-off deep reasoning",))
+        ):
+            label = {"use": ["effort"], "models": [], "environments": environments, "modality": "text"}
         if not label:
             continue
         # The page's own scope fills in what the label leaves open; the owner's ruling is applied
@@ -358,11 +367,28 @@ def effort_rows(pack: Path, rows: list[dict], cat: Catalogue) -> list[dict]:
     facts = []
     for row in rows:
         cls = labels.stored(pack, row)
-        if not cls.get("effort") or not (pack / row["file"]).exists():
+        shared = row["lab"] == "anthropic" and row["slug"] in ("effort", "claude-code-model-config")
+        if not (cls.get("effort") or shared) or not (pack / row["file"]).exists():
             continue
         parsed = parse.parse((pack / row["file"]).read_text(), parse.model_names(cat.manifest, row["lab"]))
         blocks = dict(zip(labels.block_hashes(row, parsed, cat.manifest), parsed.blocks, strict=True))
-        for f in cls["effort"]:
+        if shared:
+            for block, model, levels, default, start in catalogue.claude_effort(
+                parsed, row["slug"], cat.manifest.models
+            ):
+                facts.append(
+                    {
+                        "lab": row["lab"],
+                        "model": model,
+                        "levels": levels,
+                        "default": default,
+                        "recommended": start,
+                        "environment": "claude-code" if row["slug"] == "claude-code-model-config" else "",
+                        "condition": "",
+                        "sources": [anchor(row, block.path)],
+                    }
+                )
+        for f in cls.get("effort", []):
             block = blocks.get(f["block"])
             model = cat.model(row["lab"], f["model"]) if f["model"] else ""
             if (
@@ -462,6 +488,7 @@ def render(pack: Path, manifest: core.Manifest) -> dict:
     """Write every reading file, views/index.json, SKILL.md and the labs' INDEX.md files from what the
     pack holds now. Returns views/index.json's content."""
     index = core.read_index(pack)
+    manifest = catalogue.expand(manifest, pack, index["pages"])
     cat = Catalogue(manifest)
     lab_names = {lab.id: lab.name for lab in manifest.labs}
     order = {(p.lab, p.slug): i for i, p in enumerate(manifest.pages)}
@@ -647,8 +674,8 @@ def render_skill(index: dict, view_index: dict) -> str:
             + ".\n"
         )
     parts.append(
-        "\n## Environments\n\nWhere the prompt runs. The file belongs to the product, whichever lab's "
-        "model runs in it: for Claude Opus 5.5 in Antigravity, read Anthropic's general and model files "
+        "\n## Environments\n\nThe product determines which environment file to read, whichever lab's "
+        "model runs in it. For Claude Opus in Antigravity, read Anthropic's general and model files "
         "and Antigravity's file.\n\n| Environment | Id | File |\n|---|---|---|\n"
     )
     for env, info in view_index["environments"].items():
