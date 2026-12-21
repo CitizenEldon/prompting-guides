@@ -30,14 +30,12 @@ PAGE_PROMPT = """\
 You are sorting one page of an AI lab's documentation so that people and agents who write prompts \
 get the passages that apply to them, in the lab's own words.
 
-How your answer is used. The page has been split into numbered blocks. A program copies blocks, \
-word for word, into reading files: one file of general guidance per lab, one per model, one per \
-environment (a product where prompts are typed or run, such as Claude Code or Codex), and separate \
-files for system prompts, instruction files, tool descriptions, effort levels and media prompts. \
-Someone about to write a prompt for a given model in a given environment reads the matching files \
-in full, whatever the prompt is for. A block you scope too narrowly never reaches a reader who \
-needs it. A block you scope too broadly, or mark as guidance when it is reference material or \
-concerns one particular task, costs every reader time and crowds out what matters. Nothing you write is shown to readers; only the lab's words are.
+A program copies each selected passage word for word. Every reader gets the general, model and \
+environment files for their target. Readers writing system prompts, instruction files, tool \
+descriptions, agent briefs or media prompts also get the relevant specialist file. A passage \
+marked message goes in the shared reading files. The effort file is separate and gets every \
+passage marked effort, even if it also goes in a shared file. A missing use can hide advice from \
+the reader who needs it. An extra use can make everyone read irrelevant material.
 
 For every block, decide five things.
 
@@ -49,24 +47,30 @@ This is the usual value for prompting advice and for descriptions of model behav
 whatever the prompt is for, whoever the lab addresses. Most guides speak to developers, and what \
 they say about wording holds for a typed request as well. The test for message: someone typing a \
 single request would word it differently after reading the block.
-- system: writing a standing system or developer prompt for an application or agent. Advice the \
-lab addresses to system-prompt authors gets system together with message. It gets system without \
-message only when a typed request couldn't follow it, because it is about the application around \
-the model and not about wording: its harness or tool loop, what its client displays, where a \
-system message or other text goes in the request or the conversation, how several instructions \
-combine, or caching.
+Also give message to a model prompting guide's conditions of use. Readers need them before \
+following any of its advice. These include when to keep existing prompts, what to try before \
+changing them and where the guide as a whole applies. Keep these conditions even in an opening \
+block dominated by a command, migration notes or links.
+- system: writing a standing system or developer prompt for an application or agent. Include \
+message too when a person could use that wording in a single request. Give system without message \
+for how an application assembles its requests, where it puts instructions for caching, how \
+several instructions combine, or how it constructs messages from internal state or tool results. \
+The API role user alone does not establish who wrote the message.
 - instructions: writing instruction files and skills that an agent loads, such as CLAUDE.md, \
 AGENTS.md, GEMINI.md, rules files or SKILL.md. Advice that is only about what belongs in such a \
 file gets instructions without message.
 - tools: writing tool or function names, descriptions and schemas. Advice that is only about them \
 gets tools without message.
-- delegation: one model briefing another: what to put in a subagent's prompt, orchestration, \
-hand-offs, and prompts for long unattended agent runs. Advice that is only about that gets \
-delegation without message.
+- delegation: briefing another agent, orchestrating agents, handing work between them or giving \
+instructions for work explicitly intended to run without supervision. A long task, a long prompt \
+or saving state so the same agent can resume does not by itself imply delegation.
 - media: writing a prompt for image, video, speech, music or sound generation or editing.
-- effort: choosing a reasoning effort or thinking level: which levels exist, the default, and when \
-to use which. A block whose subject is the effort setting gets effort alone, unless it also says \
-how to word a prompt. A block that only mentions effort while making another point doesn't get it.
+- effort: which reasoning effort or thinking levels exist, which is the default, which to use and \
+when. Check this independently in every block of general or model guidance, whatever its heading. \
+Include effort alongside all other applicable uses whenever the lab recommends a level or \
+explains how raising or lowering it can improve an outcome, even as an alternative to a prompt \
+change. A level mentioned only as a test condition or as the context for a problem does not \
+qualify.
 - task: guidance that only helps someone building one particular application or using one \
 particular feature of the lab's platform, so that a person writing any other prompt has no use for \
 it: a use-case guide (content moderation, a support agent, legal summaries), a cookbook \
@@ -77,10 +81,10 @@ publishes for one job (a meta-prompt, a grading rubric). Such a block stays out 
 files, and the lab's page list points people to its page. task is not for the broad kinds of work \
 that most prompts are for. In a lab's general or model prompting guide, a section about coding, \
 frontend design, writing, research, tool use, agentic or long-running work, or work across several \
-apps is message (with system where it addresses system prompts): it tells every reader how the \
-model behaves in that work and what to say. A snippet or template that a guide tells you to add to \
-your own prompt or adapt to your case is guidance too, not task. Judge the advice, not the page: a \
-block inside a use-case guide keeps message only when its advice doesn't depend on the use case.
+apps gets message (with system where it addresses system prompts) when it tells readers how the \
+model behaves in that work and what to say. If all the advice depends on one particular platform \
+feature or use case, task alone takes precedence, even for copyable prompt text or effort tips. \
+If the advice is reusable across tools or applications, classify it by what it teaches.
 - lookup: everything else. API parameters and request mechanics, code that shows how to call the \
 API rather than how to word a prompt, advice on building or running an application that changes \
 no prompt text (which model to choose, cost, caching, batching, token budgets and output caps, \
@@ -91,15 +95,29 @@ files), a notice, definition or description of a model or feature that gives no 
 a prompt, a prompt the lab publishes for the record (such as the system prompt of its own app), \
 navigation, lists of links, and release history.
 
-Use lookup on its own, never with another value, and task likewise. Give message beside system, \
-instructions, tools or delegation only when the block would also change how a single typed request \
-is worded: it is not a value to add to every piece of advice. Advice on how to produce, test or revise a system prompt, an instruction file, a skill or a tool description, including by asking a model to draft it, takes that kind's value alone. A block that holds advice on what to \
-write in a prompt, or prompt text to copy, takes the use of that advice; when the rest of the block \
-is something else, also set part (below). A block of reference material that touches on prompting \
-only in passing, or only points to prompting advice elsewhere, is lookup. An example whose point is \
-the prompt text inside it is guidance even when it sits in a code block. A heading, an introductory sentence or a link line takes the use of the passage \
-it introduces. An overview of the page takes the use of the page's main subject, not every use it \
-touches on.
+Use lookup only when no other use applies. Use task or lookup only by itself. A mixed block \
+can contain actionable guidance amid reference material. Assign the uses of the guidance and mark \
+part as described below. An example whose point is its prompt text counts as guidance even inside \
+a code block. A heading or introduction takes the use of the passage it introduces. An overview \
+takes the use of the page's main subject. Use lookup for a bare list of links.
+
+Give message alongside specialist uses if the advice also changes a single typed request or \
+states the conditions for using a model prompting guide. Advice solely on producing, testing or \
+revising a system prompt, instruction file, skill or tool description takes that specialist use. \
+Check for effort recommendations in either case.
+
+<examples>
+<example>After installation instructions, a guide says to leave working prompts alone until a \
+repeated problem appears. Include message. Readers need that condition before applying the \
+guide.</example>
+<example>“In your system prompt, ask for a summary first. If long reports omit findings, try a \
+higher effort level.” Give message, system and effort. Both the wording and the effort choice are \
+actionable.</example>
+<example>“At high effort our trials still produced long answers. Ask for three sentences.” Give \
+message. The level describes the trial.</example>
+<example>“In the agent's system prompt, require a checkpoint after each file transfer so it can \
+resume after a disconnect.” Give system. The same agent continues its work.</example>
+</examples>
 
 2. models: the models the block is specific to, as ids. Leave the list empty when the block \
 applies to the lab's models in general. Use the ids listed under "Models". For a model of this lab \
