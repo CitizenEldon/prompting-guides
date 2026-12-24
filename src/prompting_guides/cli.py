@@ -54,7 +54,7 @@ def cmd_classify(args) -> None:
     manifest = catalogue.expand(core.load_manifest(), core.PACK, core.read_index()["pages"])
     model = client.connect(manifest)
     if not model:
-        sys.exit("no classification key: see Install in README.md")
+        sys.exit("no classification key or Claude Code sign-in: see Install in README.md")
     only, batch = args.what or None, True if args.batch else None
 
     def progress(n: int, total: int, row: dict) -> None:
@@ -211,7 +211,7 @@ def main() -> None:
     )
     mode.add_argument("--no-model", action="store_true", help="skip the classification step")
     w.set_defaults(func=cmd_watch)
-    c = sub.add_parser("classify", help="classify pages whose text or policy changed (needs the key)")
+    c = sub.add_parser("classify", help="classify pages whose text or policy changed (needs the key or Claude Code)")
     c.add_argument("what", nargs="*", help="lab or lab/page; default: every page")
     c.add_argument("--batch", action="store_true", help="use the Batches API (half the price, slower)")
     c.add_argument("--no-rewrite", action="store_true", help="skip judging passages for rewriting")

@@ -20,7 +20,7 @@ Adding a lab or page means one line in `manifest.toml`; pull requests are welcom
   - **Who decides.** The fast model labels each page that is not a primary guide twice. Where the two runs agree, the label stands. Where they differ on what a reader would get, the frontier model decides. A lab's primary guides are its general and model prompting guides, or its media guides when it has neither; `primary_add` and `primary_remove` correct the list. The frontier model alone labels them, twice, and a section leaves the reading files only if both runs drop it.
   - **Parts of a block.** Where only part of a block is prompt advice, the frontier model names the paragraphs, list items and tables to keep. A section of a primary guide stays whole.
   - **Effort facts.** For a page that has a block about effort, that states a default or starting level, or that stated a level before, a further request records the levels, the default and the starting level it states.
-  - **Stored labels.** The pack keeps them per page, keyed by a hash of each block's text and scope, with the model or pass that set each one. Text that has a label anywhere in the lab is not asked about again, so a changed page costs only its new blocks. Under full classification, changing the reviewers, their effort or the classification prompts in `classify.py` labels every page again on the next run. More than 40 pages at once go through the Batch API.
+  - **Stored labels.** The pack keeps them per page, keyed by a hash of each block's text and scope, with the model or pass that set each one. Text that has a label anywhere in the lab is not asked about again, so a changed page costs only its new blocks. Under full classification, changing the reviewers, their effort or the classification prompts in `classify.py` labels every page again on the next run. On the API route, more than 40 pages at once go through the Batch API.
   - **Rulings.** To correct a label, add `"lab/slug#<heading>" = { use = [...] }` to `[classification.override]` in the manifest; it applies to the text directly under that heading, also after the lab rewords it. `"lab/slug@<hash prefix>"` names one exact text instead. `prompting-guides blocks lab/slug` lists a page's blocks with their hashes and labels. A ruling that no longer matches a block is reported.
 - **Reading files** are rendered from the pages and the stored labels, without a model. Each is a list of passages copied word for word, each under its page's title and address:
   - `views/skill/<lab>/general.md`, `models/<model>.md` and `environments/<environment>.md`: what to read before writing any prompt for that lab, model and environment. A model's file opens with the model's own guide and also holds the media guidance that names the model. An environment's file belongs to the lab that runs it, whatever model is used there.
@@ -108,7 +108,19 @@ rules_version = 1                          # change it to judge every paragraph 
 
 Editing the rules files leaves stored judgements in place; new and changed paragraphs are judged under the rules as they then stand.
 
-The key is read into memory for each run and stored nowhere. Each request's token use is appended to `classification-usage.jsonl` in the same folder. Without a key, undecided candidates stay out of the pack, labels that are already stored stay in use, and unlabelled pages listed in the manifest and newly recognized primary guides appear whole in the reading files.
+The key is read into memory for each run and stored nowhere. Each request's token use is appended to `classification-usage.jsonl` in the same folder. Without a key or a Claude Code sign-in, undecided candidates stay out of the pack, labels that are already stored stay in use, and unlabelled pages listed in the manifest and newly recognized primary guides appear whole in the reading files.
+
+### Full classification on a Claude subscription
+
+Full classification can run through the [Claude Code](https://code.claude.com/docs/en/overview) command line (`claude -p`) instead of the API. The models, effort levels, prompts and schemas are the same. The requests count against the usage allowance of the claude.ai subscription that Claude Code is signed in to on that machine. No key and no `classify` extra are needed.
+
+```toml
+[classification]
+route = "claude-code"   # default: "api", which needs key_command
+workers = 4             # requests at a time; default 2
+```
+
+An `ANTHROPIC_API_KEY` in the environment is not passed on, so the requests can't go to the paid API. The Batch API isn't available on this route. The labels of one `classify` command are stored when all its pages have been asked about, so name a lab or pages to store a long run in parts; pages that already have current labels are skipped. `watch --review-new-models` always uses the API.
 
 ## Licence and copyright
 

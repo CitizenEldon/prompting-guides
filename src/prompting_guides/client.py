@@ -1,13 +1,17 @@
-"""The Anthropic models that classification asks, and the key that reaches them.
+"""The Anthropic models that classification asks, and the two routes that reach them: the API, with
+a key, or the Claude Code command line, on the claude.ai subscription it is signed in to. `route` in
+the `[classification]` table of `settings.toml` (`core.local_settings`) chooses.
 
-The key is read into this process's memory by the command `settings.toml` names
-(`core.local_settings`) and is stored nowhere. Without a key nothing is asked: candidates stay
-pending and new text stays unlabelled."""
+The key is read into this process's memory by the command `settings.toml` names and is stored
+nowhere. Without a key or a sign-in nothing is asked: candidates stay pending and new text stays
+unlabelled."""
 
 import hashlib
 import json
 import logging
+import os
 import subprocess
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -23,8 +27,16 @@ MAX_TOKENS = 64000
 BATCH_ABOVE = 40  # more pages than this go through the Batches API, at half the price
 
 
+def _settings() -> dict:
+    return core.local_settings().get("classification", {})
+
+
+def _route() -> str:
+    return _settings().get("route", "api")
+
+
 def _key_command() -> list[str]:
-    return core.local_settings().get("classification", {}).get("key_command") or []
+    return _settings().get("key_command") or []
 
 
 def read_key(command: list[str] | None = None) -> str:
@@ -54,14 +66,19 @@ class Client:
     """The two pinned models: the fast one and the frontier one. One instance per run; it counts
     the tokens each uses."""
 
+    workers = 6  # requests at a time
+
     def __init__(self, manifest: core.Manifest, key: str):
         import anthropic  # optional dependency: only the owner's watcher classifies
 
+        self._configure(manifest)
+        self.api = anthropic.Anthropic(api_key=key, max_retries=4, timeout=1800)
+
+    def _configure(self, manifest: core.Manifest) -> None:
         cfg = manifest.classification
         self.fast, self.fast_effort = cfg["model"], cfg.get("effort", "high")
         self.frontier, self.frontier_effort = cfg.get("frontier") or self.fast, cfg.get("frontier_effort", "high")
         self.fallback = bool(cfg.get("refusal_fallback"))
-        self.api = anthropic.Anthropic(api_key=key, max_retries=4, timeout=1800)
         self.usage: dict[str, dict[str, int]] = {}
         self._lock = threading.Lock()  # answers arrive on several threads
 
@@ -82,17 +99,20 @@ class Client:
             + (msg.usage.cache_creation_input_tokens or 0),
             "output": msg.usage.output_tokens,
         }
-        entry = {"at": core.now_iso(), "what": ask.what, "model": msg.model} | used | ({"batch": True} if batch else {})
+        self._count(ask, msg.model, used | ({"batch": True} if batch else {}))
+        if msg.stop_reason != "end_turn":
+            raise RuntimeError(f"{ask.what}: the model stopped with {msg.stop_reason}")
+        return json.loads("".join(b.text for b in msg.content if b.type == "text")), msg.model
+
+    def _count(self, ask: Ask, model: str, used: dict) -> None:
+        entry = {"at": core.now_iso(), "what": ask.what, "model": model} | used
         with self._lock:
-            mine = self.usage.setdefault(msg.model, {"calls": 0, "input": 0, "output": 0})
+            mine = self.usage.setdefault(model, {"calls": 0, "input": 0, "output": 0})
             mine["calls"] += 1
             mine["input"] += used["input"]
             mine["output"] += used["output"]
             with (core.STATE.parent / "classification-usage.jsonl").open("a") as f:
                 f.write(json.dumps(entry) + "\n")
-        if msg.stop_reason != "end_turn":
-            raise RuntimeError(f"{ask.what}: the model stopped with {msg.stop_reason}")
-        return json.loads("".join(b.text for b in msg.content if b.type == "text")), msg.model
 
     def ask(self, ask: Ask) -> tuple[dict, str]:
         """One structured answer: (data, the model that wrote it)."""
@@ -121,7 +141,7 @@ class Client:
             except Exception as exc:  # noqa: BLE001 - the caller decides what a failed answer means
                 return exc
 
-        with ThreadPoolExecutor(max_workers=6) as pool:
+        with ThreadPoolExecutor(max_workers=self.workers) as pool:
             out |= dict(zip([a.id for a in todo], pool.map(one, todo), strict=True))
         return out
 
@@ -158,21 +178,76 @@ class Client:
         return out
 
 
+class ClaudeCode(Client):
+    """The same models and questions through `claude -p`, on the subscription Claude Code is signed
+    in to. It has no batches."""
+
+    def __init__(self, manifest: core.Manifest, workers: int = 2):
+        self._configure(manifest)
+        self.workers = workers
+        # A key in the environment would send the requests to the paid API. The page text goes to the
+        # model as it is: without the last two settings, Claude Code attaches a local file that a page
+        # names as `@path`, and a page that says "ultrathink" raises the effort.
+        self.env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")} | {
+            "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1",
+            "CLAUDE_CODE_DISABLE_ULTRATHINK": "1",
+        }
+        out = subprocess.run(
+            ["claude", "auth", "status"], env=self.env, capture_output=True, text=True, timeout=60, check=False
+        )
+        if json.loads(out.stdout).get("authMethod") != "claude.ai":
+            raise RuntimeError("Claude Code isn't signed in to a claude.ai subscription")
+
+    def ask(self, ask: Ask) -> tuple[dict, str]:
+        params = self._params(ask)
+        command = ["claude", "-p", "--model", params["model"], "--effort", params["output_config"]["effort"]]
+        command += ["--system-prompt", ask.system, "--json-schema", json.dumps(ask.schema), "--output-format", "json"]
+        command += ["--tools", "", "--safe-mode", "--strict-mcp-config", "--no-session-persistence"]
+        with tempfile.TemporaryDirectory() as empty:  # no project files to load
+            out = subprocess.run(
+                command,
+                input=ask.user,
+                cwd=empty,
+                env=self.env,
+                capture_output=True,
+                text=True,
+                timeout=1800,
+                check=False,
+            )
+        try:
+            got = json.loads(out.stdout)
+        except json.JSONDecodeError:
+            raise RuntimeError(f"{ask.what}: {(out.stderr or out.stdout).strip()[:200]}") from None
+        model = params["model"]
+        for name, u in got.get("modelUsage", {}).items():
+            model = u.get("canonicalModel", name)
+            read = u["inputTokens"] + u["cacheReadInputTokens"] + u["cacheCreationInputTokens"]
+            self._count(ask, model, {"input": read, "output": u["outputTokens"], "route": "claude-code"})
+        if got.get("is_error") or "structured_output" not in got:
+            raise RuntimeError(f"{ask.what}: {got.get('result') or got.get('subtype')}"[:300])
+        return got["structured_output"], model
+
+    def ask_many(self, asks: list[Ask], batch: bool = False) -> dict[str, object]:
+        return super().ask_many(asks)
+
+
 def connect(manifest: core.Manifest) -> Client | None:
-    """The models, or None when this machine has no key or the manifest names no model."""
+    """The models, or None when the manifest names none or this machine has no key or sign-in."""
     if not manifest.classification.get("model"):
         return None
     try:
+        if _route() == "claude-code":
+            return ClaudeCode(manifest, _settings().get("workers", 2))
         key = read_key()
         return Client(manifest, key) if key else None
-    except Exception as exc:  # noqa: BLE001 - a failing key command or a missing SDK: classification waits
+    except Exception as exc:  # noqa: BLE001 - a failing key command or sign-in, or a missing SDK: classification waits
         log.warning("classification: %s", exc)
         return None
 
 
 def configured(manifest: core.Manifest) -> bool:
-    """Whether this machine is set up to classify, even if the key can't be read right now."""
-    return bool(manifest.classification.get("model") and _key_command())
+    """Whether this machine is set up to classify, even if the key or the sign-in fails right now."""
+    return bool(manifest.classification.get("model") and (_route() == "claude-code" or _key_command()))
 
 
 def checked(model: Client, asks: list[Ask], check: Callable[[Ask, dict], object], batch: bool) -> dict[str, object]:
