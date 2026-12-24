@@ -623,7 +623,7 @@ def sort(pack: Path = core.PACK) -> str:
             raise RuntimeError(f"none of the {len(before)} waiting links and pages was settled")
         pulled = git(pack, "pull", "-q", "--ff-only", str(copy), "HEAD")
         if pulled.returncode != 0:
-            raise RuntimeError(f"the pack could not take the result: {pulled.stderr.strip()[:300]}")
+            raise RuntimeError(f"the pack could not take the result: {pulled.stderr.strip().splitlines()[-1]}")
     return (
         f"settled {len(before - after)} of {len(before)} waiting links and pages, {len(after)} wait now; "
         f"{result['summary']}; {json.dumps(result['model_use'])}"
