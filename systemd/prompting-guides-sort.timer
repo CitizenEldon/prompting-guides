@@ -1,0 +1,9 @@
+[Unit]
+Description=Prompting guides: the daily sorting run
+
+[Timer]
+OnCalendar=*-*-* 05:35:00 America/New_York
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

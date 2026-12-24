@@ -1,4 +1,4 @@
-"""`prompting-guides fetch | watch | classify | render | blocks | target | status | install | uninstall`."""
+"""`prompting-guides fetch | watch | sort | classify | render | blocks | target | status | install | uninstall`."""
 
 import argparse
 import json
@@ -125,6 +125,13 @@ def cmd_watch(args) -> None:
     )
 
 
+def cmd_sort(_args) -> None:
+    try:
+        print(watcher.sort())
+    except Exception as exc:  # noqa: BLE001 - whatever ended the run, the pack is as it was
+        sys.exit(f"the pack is unchanged: {exc}")
+
+
 def cmd_status(_args) -> None:
     index = core.read_index(core.PACK)
     pages = index.get("pages", [])
@@ -211,6 +218,9 @@ def main() -> None:
     )
     mode.add_argument("--no-model", action="store_true", help="skip the classification step")
     w.set_defaults(func=cmd_watch)
+    sub.add_parser(
+        "sort", help="decide the links and label the pages that wait for a model, on a copy of the pack"
+    ).set_defaults(func=cmd_sort)
     c = sub.add_parser("classify", help="classify pages whose text or policy changed (needs the key or Claude Code)")
     c.add_argument("what", nargs="*", help="lab or lab/page; default: every page")
     c.add_argument("--batch", action="store_true", help="use the Batches API (half the price, slower)")

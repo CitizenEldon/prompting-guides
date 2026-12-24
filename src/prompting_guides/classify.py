@@ -787,6 +787,27 @@ def effort_pages(jobs: list[Job], pack: Path, manifest: core.Manifest, model: Cl
     return out
 
 
+def _rows(pack: Path) -> list[dict]:
+    """The pages that can be labelled: the ones with a current copy in the pack."""
+    return [
+        r
+        for r in core.read_index(pack).get("pages", [])
+        if not r.get("stale") and r.get("sha256") and (pack / r["file"]).exists()
+    ]
+
+
+def _due(j: Job, effort_pol: str) -> bool:
+    if j.missing or set(j.old.get("labels", {})) != set(j.hashes):
+        return True
+    return wants_effort(j) and (j.old.get("effort_policy") != effort_pol or j.old.get("effort_sha") != j.row["sha256"])
+
+
+def due_pages(pack: Path, manifest: core.Manifest) -> set[str]:
+    """The pages ("lab/slug") that `classify_changed` would label with a model."""
+    pol = effort_policy(manifest)
+    return {j.name for j in jobs_for(pack, manifest, _rows(pack)) if _due(j, pol)}
+
+
 def classify_changed(
     pack: Path,
     manifest: core.Manifest,
@@ -804,23 +825,10 @@ def classify_changed(
     Without a model, labels that came with the install are used where the hashes match, also in
     place of the labels an earlier install brought.
     Returns a report row per page that needed something: classified or unclassified."""
-    rows = [
-        r
-        for r in core.read_index(pack).get("pages", [])
-        if not r.get("stale") and r.get("sha256") and (pack / r["file"]).exists()
-    ]
     pol, effort_pol = policy(manifest), effort_policy(manifest)
-    jobs = jobs_for(pack, manifest, rows, seed=not model)
-
-    def due(j: Job) -> bool:
-        if j.missing or set(j.old.get("labels", {})) != set(j.hashes):
-            return True
-        return wants_effort(j) and (
-            j.old.get("effort_policy") != effort_pol or j.old.get("effort_sha") != j.row["sha256"]
-        )
-
+    jobs = jobs_for(pack, manifest, _rows(pack), seed=not model)
     chosen = [j for j in jobs if (not only or j.row["lab"] in only or j.name in only)]
-    todo = [j for j in chosen if due(j)]
+    todo = [j for j in chosen if _due(j, effort_pol)]
     report: list[dict] = []
     if not model:
         for j in chosen:

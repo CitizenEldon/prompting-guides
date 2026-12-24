@@ -227,7 +227,7 @@ name = "Google (Gemini, Antigravity)"
 signals = ["https://aistudio.google.com/docs/latest-model.md", "https://aistudio.google.com/docs/models.md", "https://support.google.com/gemini/answer/18648722?hl=en"]
 indexes = ["https://aistudio.google.com/llms.txt", "https://antigravity.google/llms.txt"]
 discover = ['/docs/whats-new-gemini-[a-z0-9][^/?]*\.md$']
-ignore = ['whats-new-gemini-([0-2]\.|3\.[0-7])']
+ignore = ['whats-new-gemini-([0-2]\.|3\.[0-7])', 'gemini-skills/blob/main/skills/genie-4-live-world$']  # a directory listing on GitHub
 model_from = ['whats-new-(gemini-[a-z0-9.-]+)\.md$']
 pages = [
   { slug = "prompting-strategies", title = "Prompt design strategies", url = "https://aistudio.google.com/docs/prompting-strategies.md" },

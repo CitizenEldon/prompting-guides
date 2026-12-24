@@ -1,0 +1,9 @@
+[Unit]
+Description=Prompting guides: decide and label what the hourly watcher flagged
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PROMPTING_GUIDES_STATE=%h/.local/state/prompting-guides-sort/state.json
+ExecStart=%h/Developer/prompting-guides/.venv/bin/prompting-guides sort
+TimeoutStartSec=40min

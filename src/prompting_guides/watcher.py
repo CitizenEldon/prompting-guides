@@ -6,6 +6,7 @@ import logging
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -582,3 +583,48 @@ def watch(
         "release_reviews": reviews_done,
         "stale": sorted(core.failing_since(index)),
     }
+
+
+# --- what waits for a model ---------------------------------------------------------------------------
+
+
+def waiting(pack: Path, manifest: core.Manifest) -> set[str]:
+    """The links without a current decision and the pages without current labels."""
+    manifest = catalogue.expand(manifest, pack, core.read_index(pack)["pages"])
+    links = {key for key, rec in discovery.read_ledger(pack)["records"].items() if rec.get("review")}
+    return links | classify.due_pages(pack, manifest)
+
+
+def sort(pack: Path = core.PACK) -> str:
+    """Settle what passes without a model left waiting, and return a line that says what was done.
+
+    The pass runs on a copy of the pack, and the pack takes the result by a Git fast-forward. A run
+    that fails, settles nothing or is overtaken by another pass therefore changes nothing in it."""
+    manifest = core.load_manifest()
+    before = waiting(pack, manifest)
+    if not before:
+        return "nothing waits for a model; the pack is unchanged"
+    if not client.connect(manifest):
+        raise RuntimeError("no model to ask")
+    with tempfile.TemporaryDirectory(dir=core.STATE.parent) as tmp:
+        copy = Path(tmp) / "pack"
+        subprocess.run(["git", "clone", "-q", str(pack), str(copy)], check=True)
+        # `watch` leaves a day between two attempts; a daily run would fall just short of it.
+        ledger = discovery.read_ledger(copy)
+        for rec in ledger["records"].values():
+            rec.pop("asked", None)
+        discovery.write_ledger(copy, ledger)
+        state = core.load_state()
+        state.pop("sort_failed", None)
+        core.save_state(state)
+        result = watch(copy, notify_changes=False)
+        after = waiting(copy, manifest)
+        if not before - after:
+            raise RuntimeError(f"none of the {len(before)} waiting links and pages was settled")
+        pulled = git(pack, "pull", "-q", "--ff-only", str(copy), "HEAD")
+        if pulled.returncode != 0:
+            raise RuntimeError(f"the pack could not take the result: {pulled.stderr.strip()[:300]}")
+    return (
+        f"settled {len(before - after)} of {len(before)} waiting links and pages, {len(after)} wait now; "
+        f"{result['summary']}; {json.dumps(result['model_use'])}"
+    )

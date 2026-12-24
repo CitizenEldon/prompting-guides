@@ -69,6 +69,7 @@ uv sync
 .venv/bin/prompting-guides install      # fetch everything, link the skill, start the hourly watcher
 .venv/bin/prompting-guides fetch [--lab openai]
 .venv/bin/prompting-guides watch [--full] [--no-model | --review-new-models]
+.venv/bin/prompting-guides sort         # settle what a pass without a model left waiting
 .venv/bin/prompting-guides classify [--batch] [openai | openai/subagents]
 .venv/bin/prompting-guides blocks openai/subagents
 .venv/bin/prompting-guides render
@@ -121,6 +122,25 @@ workers = 4             # requests at a time; default 2
 ```
 
 An `ANTHROPIC_API_KEY` in the environment is not passed on, so the requests can't go to the paid API. The Batch API isn't available on this route. The labels of one `classify` command are stored when all its pages have been asked about, so name a lab or pages to store a long run in parts; pages that already have current labels are skipped. `watch --review-new-models` always uses the API.
+
+### Daily sorting run
+
+A watcher that runs with `--review-new-models` or `--no-model` asks no model about new or changed links and passages: it flags the links and leaves the passages without labels. `prompting-guides sort` settles them:
+
+- When nothing waits, it asks no model and changes nothing.
+- Otherwise it makes a copy of the pack and runs an ordinary `watch` pass on the copy, with the route that `[classification]` sets. The pass also picks up what the labs have changed since the last one.
+- The pack takes the result by a Git fast-forward if at least one waiting link or page was settled. A run that fails, settles nothing, or finds that another pass has changed the pack in the meantime leaves the pack as it was, says why in the log and exits with status 1. What a successful run could not settle waits for the next one.
+
+On Linux, `systemd/` holds a user service and a timer that run it every day at 05:35 New York time, between two hourly passes that start at 17 minutes past. The service expects the repository in `~/Developer/prompting-guides` and keeps its state in `~/.local/state/prompting-guides-sort/`, apart from the watcher's. Put a `settings.toml` with the `[classification]` table above there, and the `[rewrite]` table if the watcher has one. Then install and check it:
+
+```bash
+systemctl --user link ~/Developer/prompting-guides/systemd/prompting-guides-sort.service
+systemctl --user enable --now ~/Developer/prompting-guides/systemd/prompting-guides-sort.timer
+systemctl --user start prompting-guides-sort.service     # run it now
+journalctl --user -u prompting-guides-sort.service       # what each run did, or why it changed nothing
+```
+
+The timer runs without an open session only if lingering is on (`loginctl enable-linger`).
 
 ## Licence and copyright
 
