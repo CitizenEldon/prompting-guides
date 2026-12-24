@@ -86,7 +86,7 @@ model = "claude-haiku-5-5"
 effort = "high"
 frontier = "claude-opus-5-6"
 frontier_effort = "medium"
-primary_add = []     # "lab/slug": pages to treat as primary guides beyond the rule (general and model guides)
+primary_add = ["openai/voice-prompting"]     # "lab/slug": pages to treat as primary guides beyond the rule (general and model guides)
 # General or model pages that are not prompting guides: migration guides, "what's new" pages,
 # model-choice pages and a price list. They are labelled like any other page.
 primary_remove = [
@@ -110,7 +110,18 @@ Two runs of any model, Claude Fable 5.2 included, give about one block in five a
 [classification.override]
 # Keep the conditions for using these suggestions at the start of each model's reading file.
 "anthropic/prompting-claude-opus-5-6@7824afa52877" = { use = ["message", "system"] }
-"anthropic/prompting-claude-sonnet-5-6@9637a3a1a955" = { use = ["message"] }
+"anthropic/claude-prompting-best-practices#Context awareness and multiwindow workflows" = { use = ["system", "delegation"], models = ["claude-haiku-4-5", "claude-sonnet-4-5"] }  # only these models have it
+"anthropic/claude-prompting-best-practices#Improved vision capabilities" = { use = ["system"], models = ["claude-opus-4-5", "claude-opus-4-6"] }  # the crop tool
+"anthropic/claude-prompting-best-practices#Frontend design" = { models = [] }  # it names Opus 4.5 and 4.6 as strong at it; the advice is for any model
+"anthropic/claude-code-model-config#Adjust effort level" = { use = ["effort"] }  # the levels and defaults in Claude Code
+# Prompts for one use case, a grading rubric, benchmark notes and retrieval tuning: not general advice.
+"anthropic/customer-support-chat#Build a strong prompt" = { use = ["task"] }
+"anthropic/legal-summarization#Build a strong prompt" = { use = ["task"] }
+"anthropic/develop-tests#Tips for LLM-based grading" = { use = ["task"] }
+"anthropic/optimizing-for-cost-and-intelligence@af09f546ff32" = { use = ["lookup"] }
+"openai/optimizing-llm-accuracy#Retrieval-augmented generation (RAG)" = { use = ["lookup"] }
+"google/image-generation#Prompting tips for alpha transparency" = { use = ["media"], models = ["gemini-nano-banana-3"], modality = "image" }
+"google/voice-remixing#Prompting best practices for Voice remixing" = { use = ["media"], modality = "audio" }
 "deepseek/tool-calls@8e21951b2388" = { use = ["tools"] }  # deferred tool loading; one line on tool descriptions
 "deepseek/chat-prefix-completion@59a48d3f14f0" = { use = ["lookup"] }  # an API code sample
 # Google heads this advice "Gemini 3" and gives no general principles for Gemini 4; it is read for Gemini 4 too.
@@ -147,7 +158,7 @@ pages = [
   { slug = "migration-guide-fable-5-2", title = "Migrating to Fable 5.2 / Mythos 5.2", url = "https://platform.claude.com/docs/en/models/fable-5-2/migration-guide.md", kind = "model", models = ["claude-fable-5-2", "claude-mythos-5-2"] },
   { slug = "define-tools", title = "Define tools", url = "https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools.md", kind = "agent-env", surfaces = ["api"] },
   { slug = "skill-authoring-best-practices", title = "Skill authoring best practices", url = "https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices.md", kind = "agent-env" },
-  { slug = "agent-sdk-modifying-system-prompts", title = "Modifying system prompts (Agent SDK)", url = "https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts.md", kind = "agent-env", surfaces = ["api"] },
+  { slug = "agent-sdk-modifying-system-prompts", title = "Modifying system prompts (Agent SDK)", url = "https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts.md", kind = "agent-env", surfaces = ["claude-code"] },
   { slug = "claude-code-best-practices", title = "Best practices for Claude Code", url = "https://code.claude.com/docs/en/best-practices.md", kind = "agent-env", surfaces = ["claude-code"] },
   { slug = "claude-code-memory", title = "CLAUDE.md and memory", url = "https://code.claude.com/docs/en/memory.md", kind = "agent-env", surfaces = ["claude-code"] },
   { slug = "claude-code-prompt-library", title = "Prompt library (Claude Code)", url = "https://code.claude.com/docs/en/prompt-library.md", kind = "agent-env", surfaces = ["claude-code"] },
@@ -195,6 +206,8 @@ pages = [
   { slug = "subagents", title = "Subagents", url = "https://learn.chatgpt.com/docs/agent-configuration/subagents.md", kind = "agent-env", surfaces = ["chatgpt-work", "codex"] },
   { slug = "long-running-work", title = "Long-running work", url = "https://learn.chatgpt.com/docs/long-running-work.md", kind = "agent-env", surfaces = ["chatgpt-work", "codex"] },
   { slug = "image-prompting", title = "Image prompting (GPT Image)", url = "https://developers.openai.com/api/docs/guides/image-prompting.md", kind = "image" },
+  { slug = "get-started-with-chatgpt", title = "Get started with ChatGPT", url = "https://learn.chatgpt.com/docs/get-started-with-chatgpt.md", kind = "chat-app", surfaces = ["chatgpt", "chatgpt-work"] },
+  { slug = "use-chatgpt-for-work", title = "Use ChatGPT for work", url = "https://learn.chatgpt.com/docs/use-chatgpt-for-work.md", kind = "chat-app", surfaces = ["chatgpt", "chatgpt-work"] },
   { slug = "chatgpt-image-generation", title = "Image generation in ChatGPT", url = "https://learn.chatgpt.com/docs/image-generation.md", kind = "image", surfaces = ["chatgpt", "chatgpt-work"] },
 ]
 models = [
@@ -236,6 +249,7 @@ pages = [
   { slug = "antigravity-cli-prompting", title = "Antigravity CLI: Prompting and interaction", url = "https://antigravity.google/docs/cli/prompting.md", kind = "agent-env", surfaces = ["antigravity"] },
   { slug = "antigravity-cli-best-practices", title = "Antigravity CLI best practices", url = "https://antigravity.google/docs/cli/best-practices.md", kind = "agent-env", surfaces = ["antigravity"] },
   { slug = "antigravity-rules", title = "Antigravity: Rules", url = "https://antigravity.google/docs/rules.md", kind = "agent-env", surfaces = ["antigravity"] },
+  { slug = "skills", title = "Antigravity: Agent skills", url = "https://antigravity.google/docs/skills/", kind = "agent-env", surfaces = ["antigravity"] },
   { slug = "antigravity-models", title = "Antigravity: Choose a model", url = "https://antigravity.google/docs/models.md", kind = "effort", surfaces = ["antigravity"] },
   { slug = "gemini-cli-gemini-md", title = "Gemini CLI: GEMINI.md project context", url = "https://geminicli.com/docs/cli/gemini-md.md", kind = "agent-env", surfaces = ["gemini-cli"] },
   { slug = "gemini-cli-model", title = "Gemini CLI: Model selection", url = "https://geminicli.com/docs/cli/model.md", kind = "effort", surfaces = ["gemini-cli"] },
@@ -339,6 +353,9 @@ pages = [
   { slug = "wan3-video-generation-prompt-guide", title = "Wan 3.0 video generation prompt guide", url = "https://www.alibabacloud.com/help/en/model-studio/wan3-video-generation-prompt-guide.md", kind = "video" },
   { slug = "accuracy-tuning-video-generation", title = "Accuracy tuning: video generation", url = "https://docs.qwencloud.com/developer-guides/accuracy-tuning/video-generation.md", kind = "video" },
   { slug = "voice-design", title = "Voice design", url = "https://docs.qwencloud.com/developer-guides/speech/voice-design.md", kind = "audio" },
+  { slug = "happywan-prompt-guide", title = "HappyWan video generation prompt guide", url = "https://docs.qwencloud.com/developer-guides/accuracy-tuning/happywan-prompt-guide.md", kind = "video", models = ["happywan", "happywan-prime", "happywan-prime-us"] },
+  { slug = "happyoyster-guide", title = "HappyOyster user guide", url = "https://docs.qwencloud.com/developer-guides/getting-started/world-model/happyoyster-guide.md", kind = "video", models = ["happyoyster"] },
+  { slug = "wan21-image-editing", title = "General image editing - Wan2.1", url = "https://docs.qwencloud.com/developer-guides/image-generation/wan21-image-editing.md", kind = "image", models = ["wanx2.1-imageedit"] },
 ]
 models = [
   { id = "qwen4-max", name = "Qwen4 Max" },
