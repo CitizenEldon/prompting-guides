@@ -515,7 +515,9 @@ class Job:
         return [h for h in self.hashes if h not in self.labels]
 
 
-def jobs_for(pack: Path, manifest: core.Manifest, rows: list[dict], seed: bool = False) -> list[Job]:
+def jobs_for(
+    pack: Path, manifest: core.Manifest, rows: list[dict], seed: bool = False, labs: set[str] | None = None
+) -> list[Job]:
     """Every page with the labels it already has: its own, and those stored anywhere in the lab
     (or shipped with the install) for a block with the same hash. A hash that no page has a label
     for is asked about on one page only: a primary guide if one holds it, else the first listed."""
@@ -523,6 +525,8 @@ def jobs_for(pack: Path, manifest: core.Manifest, rows: list[dict], seed: bool =
     order = {(p.lab, p.slug): i for i, p in enumerate(manifest.pages)}
     jobs: list[Job] = []
     for lab in {r["lab"] for r in rows}:
+        if labs is not None and lab not in labs:
+            continue
         known = labels.lab_labels(pack / "classifications" / lab, manifest, pol)
         if seed:
             # No model to ask: any label the pack or the install holds for the same text stands,
@@ -826,7 +830,9 @@ def classify_changed(
     place of the labels an earlier install brought.
     Returns a report row per page that needed something: classified or unclassified."""
     pol, effort_pol = policy(manifest), effort_policy(manifest)
-    jobs = jobs_for(pack, manifest, _rows(pack), seed=not model)
+    # Pages in the same lab share block labels, even when only one page is requested.
+    labs = {name.partition("/")[0] for name in only} if only else None
+    jobs = jobs_for(pack, manifest, _rows(pack), seed=not model, labs=labs)
     chosen = [j for j in jobs if (not only or j.row["lab"] in only or j.name in only)]
     todo = [j for j in chosen if _due(j, effort_pol)]
     report: list[dict] = []
