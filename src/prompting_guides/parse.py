@@ -16,7 +16,8 @@ from markdown_it import MarkdownIt
 
 # The pages are MDX or Markdoc exports: text indented inside a component is not code, a tag line
 # is not an HTML block, and a `---` row separator in a Markdoc table is not a heading underline.
-_MD = MarkdownIt("commonmark").disable(["code", "html_block", "lheading"])
+# Heading positions and raw heading text come from block parsing. We never read inline children.
+_MD = MarkdownIt("commonmark").disable(["code", "html_block", "lheading", "inline", "text_join"])
 
 QUOTE = re.compile(r"^(?:\s{0,3}>\s?)+")
 FENCE_OPEN = re.compile(r"^(?:\s*|.*:)(`{3,}|~{3,})\s*([^`]*)$")
